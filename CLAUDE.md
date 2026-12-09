@@ -390,3 +390,6 @@ SQL Editor. Estado al 2026-10-12:
 
 ## Plan Mínimo Letal (migración 123, 2026-11-13)
 Producto id 7 (slug `minimalista`, nombre "KRAKEN Mínimo Letal", US$29,99 / ARS 45.000), ACTIVO. Rutina privada nueva "Mínimo Letal" (id 33; 3 entrenamientos full body A/B/C de 6 ejercicios que se rotan, 18 filas, todas con imagen) vinculada en `producto_rutinas`; la vieja "Minimalista" (id 11) queda sin vincular pero NO se borró. PDF final aprobado `Minimo_Letal.pdf` (35 págs) en el bucket `productos`, `pdf_storage_path = 'Minimo_Letal.pdf'`. Los 3 "ejercicios nuevos" de la fuente ya existían en el catálogo (Hack Squat 81, Press de hombro en máquina 254, Curl con barra EZ 69). Fuente: `D:\PROYECTO FITNESS\PDFS\PLAN MINIMALISTA\` (rutina_minimo_letal.json).
+
+## Barra inferior y teclado en iPhone (2026-12-09)
+Bug de un cliente con iPhone: al escribir reps/peso en un ejercicio, el teclado numérico desplazaba el viewport y la barra `fixed bottom-0` (`components/bottom-nav.tsx`) quedaba flotando en medio de la pantalla. Arreglo: la barra se oculta mientras haya un campo de texto con foco (`focusin`/`focusout` en `document`, con 150 ms de espera para el salto entre campos). No se pudo probar en un iPhone real; si reaparece, revisar otros elementos `fixed` con el teclado abierto.

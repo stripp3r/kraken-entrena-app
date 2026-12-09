@@ -66,6 +66,37 @@ export function BottomNav({ genero }: { genero: "femenino" | "masculino" }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pathname]);
 
+  // En iPhone (Safari y la app instalada) el teclado numérico desplaza el viewport visual y una barra
+  // `fixed bottom-0` queda flotando en medio de la pantalla, tapando lo que se está escribiendo.
+  // Mientras haya un campo de texto con foco se oculta la barra; vuelve al soltar el foco.
+  const [escribiendo, setEscribiendo] = useState(false);
+  useEffect(() => {
+    let t: ReturnType<typeof setTimeout> | undefined;
+    const esCampoDeTexto = (el: EventTarget | null) => {
+      if (!(el instanceof HTMLElement)) return false;
+      if (el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement) return true;
+      if (el instanceof HTMLInputElement) return !["checkbox", "radio", "button", "submit", "range", "file", "color"].includes(el.type);
+      return el.isContentEditable;
+    };
+    const alEnfocar = (e: FocusEvent) => {
+      if (!esCampoDeTexto(e.target)) return;
+      clearTimeout(t);
+      setEscribiendo(true);
+    };
+    // Pequeña espera: al pasar de un campo al siguiente con las flechitas del teclado no debe parpadear.
+    const alSoltar = () => {
+      clearTimeout(t);
+      t = setTimeout(() => setEscribiendo(false), 150);
+    };
+    document.addEventListener("focusin", alEnfocar);
+    document.addEventListener("focusout", alSoltar);
+    return () => {
+      clearTimeout(t);
+      document.removeEventListener("focusin", alEnfocar);
+      document.removeEventListener("focusout", alSoltar);
+    };
+  }, []);
+
   if (OCULTAR_EN.some((p) => pathname.startsWith(p))) {
     return null;
   }
@@ -73,7 +104,7 @@ export function BottomNav({ genero }: { genero: "femenino" | "masculino" }) {
   return (
     <nav
       className="fixed inset-x-0 bottom-0 z-10 border-t border-border bg-bg-elev"
-      style={{ paddingBottom: "env(safe-area-inset-bottom)" }}
+      style={{ paddingBottom: "env(safe-area-inset-bottom)", display: escribiendo ? "none" : undefined }}
     >
       <div className="mx-auto flex max-w-sm">
         {TABS.map((tab) => {
