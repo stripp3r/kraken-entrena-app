@@ -393,3 +393,7 @@ Producto id 7 (slug `minimalista`, nombre "KRAKEN Mínimo Letal", US$29,99 / ARS
 
 ## Barra inferior y teclado en iPhone (2026-12-09)
 Bug de un cliente con iPhone: al escribir reps/peso en un ejercicio, el teclado numérico desplazaba el viewport y la barra `fixed bottom-0` (`components/bottom-nav.tsx`) quedaba flotando en medio de la pantalla. Arreglo: la barra se oculta mientras haya un campo de texto con foco (`focusin`/`focusout` en `document`, con 150 ms de espera para el salto entre campos). No se pudo probar en un iPhone real; si reaparece, revisar otros elementos `fixed` con el teclado abierto.
+
+## Pop-ups que no se podían leer / pantalla "Girá tu celular" con teclado (2026-12-10)
+- Los pop-ups a pantalla completa (consentimiento de salud, disclaimers de alimentación, aviso de precio, confirmar finalizar) usaban `fixed inset-0 flex items-center justify-center`: si el contenido era más alto que el celular se cortaba el principio y no se podía desplazar (un cliente no pudo leer el consentimiento de Medidas). Regla: contenedor `flex overflow-y-auto` + hijo `m-auto` (nunca `items-center` en el contenedor con scroll).
+- `OrientationGuard` ahora es un componente cliente: en Android, con el teclado abierto la ventana queda más ancha que alta y el CSS `landscape:` tapaba la pantalla; con un campo de texto con foco no se tapa.

@@ -366,8 +366,8 @@ export function EntrenamientoDiaCliente({
       )}
 
       {mostrarConfirmacion && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-6">
-          <div className="w-full max-w-sm rounded-lg border border-border-strong bg-bg-elev p-5">
+        <div className="fixed inset-0 z-50 flex overflow-y-auto bg-black/70 p-6">
+          <div className="m-auto w-full max-w-sm rounded-lg border border-border-strong bg-bg-elev p-5">
             <h2 className="mb-2 text-lg font-medium text-white">¿Finalizar entrenamiento?</h2>
             <p className="mb-5 text-sm text-gray-400">
               El registro de hoy ({fechaLegible(hoyISO())}) va a quedar cerrado — no vas a poder

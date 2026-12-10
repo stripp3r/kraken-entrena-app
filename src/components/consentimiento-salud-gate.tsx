@@ -25,8 +25,10 @@ export function ConsentimientoSaludGate({ volverA }: { volverA: string }) {
   }
 
   return (
-    <div role="dialog" aria-modal="true" className="fixed inset-0 z-[90] flex items-center justify-center overflow-y-auto bg-black/85 px-5 py-8">
-      <div className="w-full max-w-sm rounded-2xl border border-border-strong bg-bg-card p-5">
+    <div role="dialog" aria-modal="true" className="fixed inset-0 z-[90] flex overflow-y-auto overscroll-contain bg-black/85 px-5 py-8">
+      {/* m-auto (y no items-center en el contenedor): centra cuando entra, y cuando es más alto que la pantalla
+          arranca desde arriba y se puede desplazar. Con items-center se cortaba el principio y no se podía leer. */}
+      <div className="m-auto w-full max-w-sm rounded-2xl border border-border-strong bg-bg-card p-5">
         <h2 className="text-center font-[family-name:var(--font-display)] text-2xl tracking-wide text-white">
           {TITULO_CONSENTIMIENTO_SALUD}
         </h2>

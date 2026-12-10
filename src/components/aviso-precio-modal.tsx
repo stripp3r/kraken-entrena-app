@@ -53,9 +53,9 @@ export function AvisoPrecioModal({ aviso }: { aviso: AvisoPrecio }) {
       role="dialog"
       aria-modal="true"
       aria-labelledby="aviso-precio-titulo"
-      className="fixed inset-0 z-[90] flex items-center justify-center bg-black/80 px-5"
+      className="fixed inset-0 z-[90] flex overflow-y-auto overscroll-contain bg-black/80 px-5 py-8"
     >
-      <div className="w-full max-w-sm rounded-2xl border border-border-strong bg-bg-elev p-6">
+      <div className="m-auto w-full max-w-sm rounded-2xl border border-border-strong bg-bg-elev p-6">
         <h2 id="aviso-precio-titulo" className="mb-3 font-[family-name:var(--font-display)] text-3xl tracking-wide text-white">
           {aviso.titulo}
         </h2>
