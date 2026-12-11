@@ -12,17 +12,20 @@ import { HZ, calidadDeSerie, contarSenal, type CalidadSerie, type ConteoSenal } 
 
 export type NombreSenal =
   | "codos" | "rodillas" | "cadera" | "brazos" | "altura"
-  | "codoIzq" | "codoDer" | "brazoIzq" | "brazoDer" | "rodillaIzq" | "rodillaDer";
+  | "codoIzq" | "codoDer" | "brazoIzq" | "brazoDer" | "rodillaIzq" | "rodillaDer" | "torso";
 
 const NOMBRES: NombreSenal[] = [
   "codos", "rodillas", "cadera", "brazos", "altura",
-  "codoIzq", "codoDer", "brazoIzq", "brazoDer", "rodillaIzq", "rodillaDer",
+  "codoIzq", "codoDer", "brazoIzq", "brazoDer", "rodillaIzq", "rodillaDer", "torso",
 ];
+
+// "torso" (inclinación del tronco) no sirve para contar: se guarda para analizar la técnica (lib/pose/tecnica.ts).
+const PARA_CONTAR = NOMBRES.filter((n) => n !== "torso");
 
 // Rango mínimo de la señal para considerarla movimiento y no temblor (grados, o % del torso en "altura").
 const PISO: Record<NombreSenal, number> = {
   codos: 15, rodillas: 15, cadera: 15, brazos: 15, altura: 6,
-  codoIzq: 15, codoDer: 15, brazoIzq: 15, brazoDer: 15, rodillaIzq: 15, rodillaDer: 15,
+  codoIzq: 15, codoDer: 15, brazoIzq: 15, brazoDer: 15, rodillaIzq: 15, rodillaDer: 15, torso: 0,
 };
 
 // Más baja que antes (0,5): el modelo estima bien las articulaciones medio tapadas o cortadas por
@@ -88,6 +91,11 @@ export function calcularSenales(mundo: Punto[] | undefined, vis: Punto[] | undef
   poner("brazoDer", brazoDer);
   poner("rodillaIzq", rodIzq);
   poner("rodillaDer", rodDer);
+  // Inclinación del tronco respecto de la vertical (0 = erguido). Sirve para detectar balanceo o arqueo.
+  const tIzq = anguloVertical(mundo, vis, P.caderaIzq, P.hombroIzq);
+  const tDer = anguloVertical(mundo, vis, P.caderaDer, P.hombroDer);
+  const troncos = [tIzq, tDer].filter((n): n is number => n !== null).map((n) => 180 - n);
+  if (troncos.length) s.torso = troncos.reduce((a, b) => a + b, 0) / troncos.length;
 
   // Altura del cuerpo (talones, saltos, burpees): y de la cadera en la imagen, en % del largo del torso.
   const imagen = vis ?? mundo;
@@ -121,7 +129,7 @@ function combinarLados(izq: ConteoSenal, der: ConteoSenal): ConteoSenal | null {
     const alternan = mediana(desfases) / intervalo >= 0.3;
     if (!alternan) return izq.n >= der.n ? izq : der; // juntos: es la misma serie vista desde los dos lados
     const picos = [...izq.picos, ...der.picos].sort((a, b) => a.t - b.t);
-    return { n: izq.n + der.n, valido: true, rango: Math.max(izq.rango, der.rango), cv: Math.max(izq.cv, der.cv), cvProm: Math.max(izq.cvProm, der.cvProm), intervaloS: intervalo / 2, picos };
+    return { n: izq.n + der.n, valido: true, rango: Math.max(izq.rango, der.rango), cv: Math.max(izq.cv, der.cv), cvProm: Math.max(izq.cvProm, der.cvProm), intervaloS: intervalo / 2, picos, esPico: izq.esPico };
   }
   if (izq.valido) return izq; // un solo lado se mueve (ejercicio unilateral)
   if (der.valido) return der;
@@ -237,6 +245,15 @@ export class ContadorUniversal {
     return this.series;
   }
 
+  /** Tiempos (en segundos) de cada repetición según la señal elegida, para analizar la técnica una por una. */
+  guiaDeRepeticiones(): { tiempos: number[]; esPico: boolean } | null {
+    const c = this.decision.conteo;
+    if (!c || c.picos.length === 0) return null;
+    const n = this.decision.repeticiones;
+    const picos = n > 0 && c.picos.length > n ? c.picos.slice(-n) : c.picos; // el reposo de los bordes puede sumar uno de más
+    return { tiempos: picos.map((p) => p.t), esPico: c.esPico };
+  }
+
   get contando() {
     return this.activo;
   }
@@ -301,7 +318,7 @@ export class ContadorUniversal {
       if (tMs - this.ultimaEvaluacion >= CADA_MS_EVALUAR && (this.series.codos?.length ?? 0) >= 25) {
         this.ultimaEvaluacion = tMs;
         const conteos: Partial<Record<NombreSenal, ConteoSenal>> = {};
-        for (const n of NOMBRES) conteos[n] = contarSenal(this.series[n] ?? [], PISO[n]);
+        for (const n of PARA_CONTAR) conteos[n] = contarSenal(this.series[n] ?? [], PISO[n]);
         this.decision = decidir(conteos);
       }
     }

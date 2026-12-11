@@ -1,8 +1,9 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ContadorUniversal, type EstadoContador } from "@/lib/pose/contador";
 import { evaluarEncuadre, type Encuadre } from "@/lib/pose/encuadre";
+import { consejoEnVivo, informeDeSerie, perfilDeEjercicio, resumenNumerico, type InformeSerie, type RepTecnica } from "@/lib/pose/tecnica";
 import { PUNTO, type Punto } from "@/lib/pose/geometria";
 import { delegadoDe, obtenerLandmarker, type Landmarker, type ModeloPose } from "@/lib/pose/landmarker-cache";
 import { guardarSesionPose } from "@/app/entrenamiento/actions";
@@ -17,6 +18,9 @@ import type { ModalidadCarga } from "@/lib/carga";
 // - Al terminar sugiere el RIR (estimado por cuánto se enlentecen las últimas repeticiones) y
 //   permite dictar peso y RIR en voz alta.
 // - Se acuerda de la cámara, de la voz y de en qué ejercicios la usaste.
+// - ENTRENADOR PERSONAL (lib/pose/tecnica.ts): según el ejercicio evalúa la técnica de cada repetición (recorrido,
+//   bajada controlada, balanceo del torso, codos...), da un consejo corto por voz y en pantalla, y al terminar la
+//   serie muestra un informe con puntaje, qué corregir, qué salió bien y cuánto cayó la velocidad.
 // NADA se graba ni se envía como video: los fotogramas se procesan en el teléfono y se descartan.
 
 const ESQUELETO: [number, number][] = [
@@ -36,13 +40,14 @@ const ESQUELETO: [number, number][] = [
 
 type Ui = "cargando" | "activo" | "error";
 type Lado = "user" | "environment";
-type Hud = { estado: EstadoContador; encuadre: Encuadre; armado: boolean };
+type Hud = { estado: EstadoContador; encuadre: Encuadre; armado: boolean; cue: string | null };
 
 export type ResultadoCamara = { rir?: number; rirEstimado?: boolean; peso?: number; lastre?: number };
 
 const MS_ENCUADRE_PARA_ARMAR = 1000;
 const MS_AVISO_ENCUADRE = 4000;
 const MS_MANUAL_VISIBLE = 4000; // pasado este tiempo sin armarse, aparece el botón "Contar igual"
+const MS_CUE_VISIBLE = 3500; // cuánto tiempo queda en pantalla el consejo de la última repetición
 const MS_INACTIVIDAD = 3 * 60 * 1000; // la cámara se apaga sola si no pasa nada (cuida la batería)
 
 // Reconocimiento de voz del navegador (Chrome/Android). Se usa solo si la persona toca el micrófono.
@@ -80,6 +85,13 @@ function dibujar(ctx: CanvasRenderingContext2D, ancho: number, alto: number, pun
 
 const claveAuto = (id: number) => `kraken_cam_auto_${id}`;
 
+const CHIP = {
+  verde: "bg-emerald-500 text-black",
+  amarillo: "bg-yellow-400 text-black",
+  rojo: "bg-red-500 text-white",
+} as const;
+const BARRA = { verde: "bg-emerald-500", amarillo: "bg-yellow-400", rojo: "bg-red-500" } as const;
+
 export function ContadorCamara({
   nombre,
   exerciseId,
@@ -113,6 +125,8 @@ export function ContadorCamara({
   const repsDichasRef = useRef(0);
   const terminadaAvisadaRef = useRef(false);
   const ultimaVozEncuadreRef = useRef(0);
+  const cueRef = useRef<{ texto: string; t: number } | null>(null);
+  const ultimaCueRef = useRef<{ texto: string; rep: number } | null>(null);
   const ultimaActividadRef = useRef(0);
   // Diagnóstico del intento (solo números): se guarda aunque no haya contado nada, para entender por qué falló.
   const diagRef = useRef<{ inicio: number; frames: Record<string, number>; armadoEnS: number | null; manual: boolean; resolucion: string; delegado: string; modelo: string }>({ inicio: 0, frames: {}, armadoEnS: null, manual: false, resolucion: "", delegado: "", modelo: "lite" });
@@ -131,6 +145,9 @@ export function ContadorCamara({
   const [escuchando, setEscuchando] = useState(false);
   const [dictado, setDictado] = useState<{ texto: string; datos: DatosDictados } | null>(null);
   const [avisoVoz, setAvisoVoz] = useState<string | null>(null);
+  const [ultimaRep, setUltimaRep] = useState<RepTecnica | null>(null);
+  const [informe, setInforme] = useState<InformeSerie | null>(null);
+  const perfil = useMemo(() => perfilDeEjercicio(nombre), [nombre]);
 
   useEffect(() => {
     vozRef.current = voz;
@@ -166,6 +183,10 @@ export function ContadorCamara({
     okDesdeRef.current = null;
     repsDichasRef.current = 0;
     terminadaAvisadaRef.current = false;
+    cueRef.current = null;
+    ultimaCueRef.current = null;
+    setUltimaRep(null);
+    setInforme(null);
     ultimaActividadRef.current = performance.now();
     setAjuste(0);
     setHud(null);
@@ -296,23 +317,52 @@ export function ContadorCamara({
           if (armadoRef.current && estado.repeticiones > repsDichasRef.current) {
             repsDichasRef.current = estado.repeticiones;
             ultimaActividadRef.current = ahora;
-            decir(String(estado.repeticiones));
-            vibrar(25);
             terminadaAvisadaRef.current = false;
+            // Entrenador: evalúa la repetición que acaba de terminar y, si hizo falta, la corrige en voz alta.
+            let cue: string | null = null;
+            try {
+              const guia = contadorRef.current.guiaDeRepeticiones();
+              const inf = guia ? informeDeSerie(nombre, contadorRef.current.exportarTraza(), guia) : null;
+              const rep = inf?.reps[inf.reps.length - 1] ?? null;
+              setUltimaRep(rep);
+              cue = consejoEnVivo(rep ?? undefined);
+              if (cue) cueRef.current = { texto: cue, t: ahora };
+              // Para no cansar: se repite el mismo consejo en voz recién pasadas 3 repeticiones.
+              const previa = ultimaCueRef.current;
+              if (cue && previa && previa.texto === cue && estado.repeticiones - previa.rep < 3) cue = null;
+              else if (cue) ultimaCueRef.current = { texto: cue, rep: estado.repeticiones };
+            } catch {
+              cue = null; // el análisis de técnica nunca debe romper el conteo
+            }
+            decir(cue ? `${estado.repeticiones}. ${cue}` : String(estado.repeticiones));
+            vibrar(25);
           }
           // Fin de serie: ya contó y pasó un rato sin repeticiones nuevas.
           if (armadoRef.current && estado.terminada && !terminadaAvisadaRef.current) {
             terminadaAvisadaRef.current = true;
             ultimaActividadRef.current = ahora;
             const rir = estado.calidad?.rirEstimado;
-            decir(`Serie terminada, ${estado.repeticiones} repeticiones${rir !== null && rir !== undefined ? `. RIR estimado ${rir}` : ""}`);
+            let resumen = "";
+            try {
+              const guia = contadorRef.current.guiaDeRepeticiones();
+              const inf = guia ? informeDeSerie(nombre, contadorRef.current.exportarTraza(), guia) : null;
+              setInforme(inf);
+              if (inf && inf.puntaje !== null) {
+                const principal = inf.problemas[0];
+                resumen = `. Técnica ${inf.puntaje} de 100. ${principal ? `Lo principal: ${principal.texto}` : "Muy bien, sin errores importantes"}`;
+              }
+            } catch {
+              setInforme(null);
+            }
+            decir(`Serie terminada, ${estado.repeticiones} repeticiones${resumen}${rir !== null && rir !== undefined ? `. RIR estimado ${rir}` : ""}`);
             vibrar([80, 60, 80]);
           }
 
           dibujar(ctx, canvas.width, canvas.height, puntos, encuadre.ok ? "rgba(34,197,94,0.85)" : "rgba(250,204,21,0.85)");
           if (ahora - ultimoHud > 100) {
             ultimoHud = ahora;
-            setHud({ estado, encuadre, armado: armadoRef.current });
+            const cueVigente = cueRef.current && ahora - cueRef.current.t < MS_CUE_VISIBLE ? cueRef.current.texto : null;
+            setHud({ estado, encuadre, armado: armadoRef.current, cue: cueVigente });
           }
         };
         rafRef.current = requestAnimationFrame(tick);
@@ -323,7 +373,7 @@ export function ContadorCamara({
         setUi("error");
       }
     },
-    [detener, decir, reiniciarConteo]
+    [detener, decir, reiniciarConteo, nombre]
   );
 
   useEffect(() => {
@@ -425,8 +475,15 @@ export function ContadorCamara({
     const d = diagRef.current;
     const total = Object.values(d.frames).reduce((a, b) => a + b, 0);
     if (total < 15) return; // casi no hubo cámara: no vale la pena registrar
+    let tecnica: ReturnType<typeof resumenNumerico> | null = null;
+    try {
+      const guia = contadorRef.current.guiaDeRepeticiones();
+      if (guia) tecnica = resumenNumerico(informeDeSerie(nombre, senales as Record<string, number[]>, guia));
+    } catch {
+      tecnica = null;
+    }
     void guardarSesionPose({
-      diagnostico: { ...d, frames: d.frames, duracionS: Math.round((performance.now() - d.inicio) / 100) / 10, cuadros: total, contado: hud?.estado.repeticiones ?? 0, final: Math.max(0, (hud?.estado.repeticiones ?? 0) + ajuste), confianza: hud?.estado.confianza ?? null },
+      diagnostico: { ...d, tecnica, frames: d.frames, duracionS: Math.round((performance.now() - d.inicio) / 100) / 10, cuadros: total, contado: hud?.estado.repeticiones ?? 0, final: Math.max(0, (hud?.estado.repeticiones ?? 0) + ajuste), confianza: hud?.estado.confianza ?? null },
       exerciseId,
       camara: lado,
       fps: fpsRef.current === null ? null : Math.round(fpsRef.current * 10) / 10,
@@ -498,39 +555,96 @@ export function ContadorCamara({
                 <p className="text-[10px] uppercase tracking-wide text-gray-400">Repeticiones</p>
                 <p className="text-6xl font-semibold leading-none">{reps}</p>
                 {estado?.confianza === "baja" && reps > 0 && <p className="mt-1 text-[11px] font-medium text-yellow-300">Revisá el conteo</p>}
+                {ultimaRep && !estado?.terminada && (
+                  <p className={`mt-2 inline-block rounded-full px-3 py-1 text-xs font-semibold ${CHIP[ultimaRep.color]}`}>
+                    Técnica rep {ultimaRep.n}: {ultimaRep.puntaje}
+                  </p>
+                )}
               </div>
             )}
             {estado?.terminada && (
               <div className="absolute right-3 top-3 rounded-xl bg-emerald-600 px-3 py-2 text-center text-xs font-semibold text-black">Serie terminada</div>
             )}
-            <div className="absolute inset-x-2 bottom-2 rounded-lg bg-black/70 px-3 py-2 text-center">
-              {estado?.terminada && cal ? (
-                <div className="text-left text-[13px] leading-snug text-gray-100">
-                  <p className="font-semibold text-emerald-300">
-                    Contamos {estado.repeticiones}. ¿Está bien? Corregilo con +1 / −1.
-                  </p>
-                  {cal.rirEstimado !== null && <p>RIR estimado (prueba): {cal.rirEstimado}</p>}
-                  {cal.rangoIncompleto && <p className="text-yellow-300">Las últimas repeticiones recorrieron {Math.round(cal.caidaRango * 100)} % menos.</p>}
-                  {cal.tempoRapido >= 3 && <p className="text-yellow-300">{cal.tempoRapido} repeticiones muy rápidas (menos de 1 s).</p>}
-                </div>
-              ) : (
-                <p className={`text-base font-semibold leading-snug ${enc && !enc.ok ? "text-yellow-300" : "text-gray-100"}`}>
+            {!estado?.terminada && (
+              <div className="absolute inset-x-2 bottom-2 rounded-lg bg-black/70 px-3 py-2 text-center">
+                <p className={`text-base font-semibold leading-snug ${hud?.cue || (enc && !enc.ok) ? "text-yellow-300" : "text-gray-100"}`}>
                   {!hud
                     ? "Ponete frente a la cámara."
                     : !hud.armado
                       ? enc?.ok
                         ? "Te veo bien. Quedate un segundo así…"
                         : enc?.mensaje
-                      : estado?.caminando
-                        ? "Quedate en el lugar para que cuente."
-                        : enc && !enc.ok
-                          ? enc.mensaje
-                          : estado?.repeticiones
-                            ? "Contando…"
-                            : "Listo. Empezá cuando quieras."}
+                      : hud.cue
+                        ? hud.cue
+                        : estado?.caminando
+                          ? "Quedate en el lugar para que cuente."
+                          : enc && !enc.ok
+                            ? enc.mensaje
+                            : estado?.repeticiones
+                              ? "Vas bien. Seguí así."
+                              : "Listo. Empezá cuando quieras."}
                 </p>
-              )}
-            </div>
+              </div>
+            )}
+            {estado?.terminada && cal && (
+              <div className="absolute inset-2 overflow-y-auto rounded-xl bg-black/90 p-4 text-left text-[13px] leading-snug text-gray-100">
+                <p className="text-[11px] uppercase tracking-wide text-gray-400">Informe de la serie · {informe?.perfil.titulo ?? perfil.titulo}</p>
+                <p className="mt-1 font-semibold text-emerald-300">Contamos {estado.repeticiones}. ¿Está bien? Corregilo con +1 / −1.</p>
+                {informe && informe.puntaje !== null ? (
+                  <>
+                    <div className="mt-3 flex items-center gap-3">
+                      <div className={`flex h-16 w-16 flex-none items-center justify-center rounded-full text-2xl font-bold ${CHIP[informe.color]}`}>{informe.puntaje}</div>
+                      <div>
+                        <p className="text-base font-semibold text-white">{informe.etiqueta}</p>
+                        <p className="text-[11px] text-gray-400">Puntaje de técnica sobre 100</p>
+                      </div>
+                    </div>
+                    <div className="mt-3 flex h-12 items-end gap-1" aria-label="Puntaje de cada repetición">
+                      {informe.reps.map((r) => (
+                        <div key={r.n} className="flex h-full min-w-0 flex-1 flex-col justify-end" title={`Repetición ${r.n}: ${r.puntaje}`}>
+                          <div className={`w-full rounded-sm ${BARRA[r.color]}`} style={{ height: `${Math.max(8, r.puntaje)}%` }} />
+                        </div>
+                      ))}
+                    </div>
+                    <p className="mt-0.5 text-[10px] text-gray-500">Cada barra es una repetición (más alta = mejor técnica).</p>
+                    {informe.problemas.length > 0 && (
+                      <div className="mt-3">
+                        <p className="font-semibold text-yellow-300">Qué corregir</p>
+                        {informe.problemas.slice(0, 3).map((p) => (
+                          <div key={p.clave} className="mt-1.5">
+                            <p className="font-medium text-white">
+                              {p.texto}
+                              {p.reps < informe.reps.length ? <span className="font-normal text-gray-400"> · en {p.reps} de {informe.reps.length}</span> : null}
+                            </p>
+                            <p className="text-gray-300">{p.consejo}</p>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                    {informe.aciertos.length > 0 && (
+                      <div className="mt-3">
+                        <p className="font-semibold text-emerald-300">Qué salió bien</p>
+                        <p className="text-gray-300">{informe.aciertos.map((a) => `✔ ${a}`).join("  ")}</p>
+                      </div>
+                    )}
+                    {informe.perdidaVelocidadPct !== null && (
+                      <p className="mt-3 text-gray-300">
+                        Velocidad: cayó {informe.perdidaVelocidadPct} % de la primera a la última repetición.{" "}
+                        {informe.perdidaVelocidadPct >= 30 ? "Llegaste muy cerca del fallo." : informe.perdidaVelocidadPct >= 15 ? "Terminaste con algo de reserva." : "Te sobró fuerza: si querés más estímulo, sumá peso o repeticiones."}
+                      </p>
+                    )}
+                    {!informe.perfil.reconocido && (
+                      <p className="mt-3 text-[11px] text-gray-500">Este ejercicio todavía no tiene reglas propias de técnica: te marqué recorrido, ritmo y velocidad.</p>
+                    )}
+                  </>
+                ) : (
+                  <p className="mt-3 text-gray-300">No alcanzó para evaluar la técnica (se vieron pocas repeticiones o el cuerpo quedó tapado). Probá con el teléfono más lejos y de costado.</p>
+                )}
+                {cal.rirEstimado !== null && <p className="mt-3 text-gray-300">RIR estimado (prueba): {cal.rirEstimado}</p>}
+                {cal.rangoIncompleto && <p className="text-yellow-300">Las últimas repeticiones recorrieron {Math.round(cal.caidaRango * 100)} % menos.</p>}
+                <p className="mt-3 text-[10px] text-gray-500">Orientativo: la cámara mide desde un solo ángulo y no reemplaza a un entrenador presencial.</p>
+              </div>
+            )}
           </>
         )}
       </div>
@@ -538,7 +652,8 @@ export function ContadorCamara({
       <div className="flex flex-col gap-2 px-4 pb-3 pt-2">
         {!hud?.armado && ui === "activo" && (
           <p className="text-center text-[11px] text-gray-400">
-            Celular parado a la altura de la cintura. Para ejercicios de brazos alcanza con 1 metro; para piernas, que se vean enteras.
+            {perfil.reconocido ? `Entrenador activado para: ${perfil.titulo}. ` : "Sin reglas de técnica para este ejercicio: te cuento las repeticiones y te marco ritmo y recorrido. "}
+            {perfil.colocacion}
           </p>
         )}
         <div className="flex items-center justify-center gap-3">
@@ -577,7 +692,7 @@ export function ContadorCamara({
         </button>
         <div className="flex gap-2">
           {estado?.terminada && (
-            <button type="button" onClick={() => { contadorRef.current.reanudar(); terminadaAvisadaRef.current = false; }} className="flex-1 rounded-full border border-emerald-500/60 px-4 py-2 text-sm text-emerald-300">
+            <button type="button" onClick={() => { contadorRef.current.reanudar(); terminadaAvisadaRef.current = false; setInforme(null); }} className="flex-1 rounded-full border border-emerald-500/60 px-4 py-2 text-sm text-emerald-300">
               Seguir contando
             </button>
           )}
@@ -592,7 +707,7 @@ export function ContadorCamara({
           <input type="checkbox" checked={autoAbrir} onChange={alternarAuto} className="h-3.5 w-3.5" />
           Abrir la cámara sola en este ejercicio
         </label>
-        <p className="text-center text-[10px] text-gray-600">Prototipo · No se graba ni se envía video: todo se procesa en tu teléfono.</p>
+        <p className="text-center text-[10px] text-gray-600">Orientativo, no reemplaza a un entrenador · No se graba ni se envía video: todo se procesa en tu teléfono.</p>
       </div>
     </div>
   );

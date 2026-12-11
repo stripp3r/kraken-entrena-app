@@ -86,9 +86,10 @@ export type ConteoSenal = {
   cvProm: number; // variación de la amplitud de los picos (0 = todas iguales)
   intervaloS: number; // intervalo típico entre repeticiones, en segundos
   picos: Pico[];
+  esPico: boolean; // true si `picos` son picos (máximos) de la señal; false si son valles (mínimos)
 };
 
-const VACIO: ConteoSenal = { n: 0, valido: false, rango: 0, cv: 1, cvProm: 1, intervaloS: 0, picos: [] };
+const VACIO: ConteoSenal = { n: 0, valido: false, rango: 0, cv: 1, cvProm: 1, intervaloS: 0, picos: [], esPico: true };
 
 /** Cuenta las repeticiones de UNA señal (muestras a 10 Hz; -1 = no visible). `piso` = rango mínimo para ser movimiento y no temblor. */
 export function contarSenal(serie: number[], piso: number): ConteoSenal {
@@ -101,7 +102,7 @@ export function contarSenal(serie: number[], piso: number): ConteoSenal {
   const dist = Math.round(0.6 * HZ);
   const picos = corridaPrincipal(encontrarPicos(s, 0.35 * rango, dist, 1));
   const valles = corridaPrincipal(encontrarPicos(s, 0.35 * rango, dist, -1));
-  if (picos.length < 3 && valles.length < 3) return { ...VACIO, rango, n: Math.max(picos.length, valles.length), picos };
+  if (picos.length < 3 && valles.length < 3) return { ...VACIO, rango, n: Math.max(picos.length, valles.length), picos, esPico: true };
   // Corrección de bordes: cada repetición tiene un pico Y un valle, pero el REPOSO del principio y del
   // final de la serie (la persona está quieta antes y después) puede sumar o restar uno en el lado en
   // que se queda quieta. Se cuenta el lado de la EXCURSIÓN (el opuesto al reposo): si el reposo está
@@ -130,7 +131,7 @@ export function contarSenal(serie: number[], piso: number): ConteoSenal {
   // Una corrida corta (4 a 6) puede salir por casualidad de un movimiento desordenado (gesticular, acomodar
   // las pesas): solo vale si es MUY pareja en ritmo y amplitud. Desde 7 repeticiones alcanza con ritmo parejo.
   const valido = n >= 4 && cv < 0.45 && (n >= 7 || (cv < 0.22 && cvProm < 0.3));
-  return { n, valido, rango, cv, cvProm, intervaloS: m, picos: guia };
+  return { n, valido, rango, cv, cvProm, intervaloS: m, picos: guia, esPico: picos.length >= 3 };
 }
 
 // ---- Resumen de calidad de la serie (rango, ritmo): todo sale de los mismos picos ----

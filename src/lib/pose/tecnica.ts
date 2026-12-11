@@ -1,0 +1,473 @@
+// ENTRENADOR PERSONAL con la cámara: además de contar, evalúa la TÉCNICA de cada repetición.
+//
+// Parte de lo que ya mide el contador (lib/pose/contador.ts): cada 100 ms guarda ángulos de codos, rodillas,
+// cadera, brazos y la inclinación del torso. Acá se recortan esas señales repetición por repetición y se
+// comparan con las reglas del ejercicio (según su nombre se elige un "perfil": curl, press, remo, sentadilla...).
+// Por repetición se mira: recorrido completo (abajo y arriba), tempo de bajada, balanceo o arqueo del torso, codos
+// que se mueven (curl, tríceps) y recorrido que se acorta; en la serie: puntaje, caída de velocidad, simetría
+// entre lados y ritmo. Todo en español, con un consejo concreto por cada error.
+//
+// Son funciones puras sobre números (sin cámara): se prueban con series sintéticas y con series reales guardadas.
+// PROTOTIPO: los umbrales son referencias de biomecánica general y los ajusta el coach con su criterio. Un solo
+// teléfono ve en 2D con estimación de profundidad: sirve para señalar errores groseros y tendencias, no
+// reemplaza a un profesional.
+
+import type { NombreSenal } from "./contador";
+
+const HZ = 10; // las señales se muestrean a 10 Hz (igual que lib/pose/picos.ts)
+
+export type Patron =
+  | "curl" | "pressPecho" | "pressHombro" | "remo" | "jalon" | "elevacionLateral" | "triceps"
+  | "sentadilla" | "prensa" | "curlFemoral" | "bisagra" | "generico";
+
+type Extremo = { ideal: number; limite: number; falta: string; consejo: string };
+
+export type Perfil = {
+  patron: Patron;
+  titulo: string;
+  reconocido: boolean; // false = sin reglas propias de técnica (solo recorrido, tempo, simetría y ritmo)
+  senal: NombreSenal;
+  concentricaSube: boolean; // el esfuerzo es cuando la señal SUBE (press, sentadilla) o cuando BAJA (curl, remo)
+  // El valle es el mínimo de la señal en la repetición (debe llegar a `ideal` o menos; peor que `limite` = falla).
+  valle?: Extremo;
+  // El pico es el máximo (debe llegar a `ideal` o más; peor que `limite` = falla).
+  pico?: Extremo;
+  picoTope?: { valor: number; falta: string; consejo: string }; // pasarse es error (elevaciones laterales)
+  torsoBalanceo?: { grados: number; falta: string; consejo: string }; // cuánto puede variar la inclinación del torso
+  torsoInclinacion?: { grados: number; falta: string; consejo: string }; // inclinación máxima aceptable
+  codosFijos?: { grados: number; falta: string; consejo: string }; // cuánto puede moverse el brazo (hombro->codo)
+  repMinS: number; // una repetición completa que dura menos que esto es "muy rápida" (0 = no se evalúa)
+  colocacion: string; // dónde poner el teléfono
+};
+
+const sinAcentos = (s: string) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+
+const PERFILES: Record<Exclude<Patron, "generico">, Perfil> = {
+  curl: {
+    patron: "curl", titulo: "Curl de bíceps", reconocido: true, senal: "codos", concentricaSube: false, repMinS: 1.6,
+    valle: { ideal: 55, limite: 85, falta: "Subí más la pesa", consejo: "Flexioná el codo hasta acercar la pesa al hombro, sin ayudarte con el cuerpo." },
+    pico: { ideal: 150, limite: 125, falta: "Bajá hasta estirar el brazo", consejo: "Estirá casi del todo el brazo abajo en cada repetición: así el bíceps trabaja en todo su recorrido." },
+    torsoBalanceo: { grados: 12, falta: "No balancees el cuerpo", consejo: "Si el torso se mueve, la pesa sube por impulso. Bajá el peso y mantené el tronco quieto." },
+    codosFijos: { grados: 40, falta: "Pegá los codos al cuerpo", consejo: "Que los codos queden fijos al costado: si se adelantan, el hombro te roba trabajo." },
+    colocacion: "Parate de costado o de frente, a unos 2 metros, con el teléfono a la altura de la cintura. Se tienen que ver los brazos enteros.",
+  },
+  pressPecho: {
+    patron: "pressPecho", titulo: "Press / empuje", reconocido: true, senal: "codos", concentricaSube: true, repMinS: 1.6,
+    valle: { ideal: 95, limite: 120, falta: "Bajá más", consejo: "Llevá la barra, las mancuernas o las manijas hasta que los codos queden en unos 90°: más recorrido, más pecho." },
+    pico: { ideal: 160, limite: 140, falta: "Estirá los brazos arriba", consejo: "Terminá cada repetición con los brazos casi estirados, sin trabar los codos." },
+    torsoBalanceo: { grados: 10, falta: "No arquees la espalda", consejo: "Mantené el pecho y la espalda apoyados. Si arqueás para subir, el peso es demasiado." },
+    colocacion: "Poné el teléfono de costado, a la altura del pecho y a unos 2 metros. Se tienen que ver los codos y el torso.",
+  },
+  pressHombro: {
+    patron: "pressHombro", titulo: "Press de hombros", reconocido: true, senal: "codos", concentricaSube: true, repMinS: 1.8,
+    valle: { ideal: 95, limite: 120, falta: "Bajá más", consejo: "Bajá hasta que los codos queden en unos 90°, a la altura de las orejas o un poco más abajo." },
+    pico: { ideal: 160, limite: 140, falta: "Subí hasta estirar los brazos", consejo: "Terminá con los brazos casi estirados arriba, sin trabar los codos." },
+    torsoBalanceo: { grados: 10, falta: "No arquees la espalda", consejo: "Apretá abdomen y glúteos y no tires la espalda hacia atrás para subir. Si arqueás, bajá el peso." },
+    colocacion: "Poné el teléfono de costado o en diagonal, a unos 2 metros y a la altura del pecho. Se tienen que ver cabeza, brazos y cadera.",
+  },
+  remo: {
+    patron: "remo", titulo: "Remo", reconocido: true, senal: "codos", concentricaSube: false, repMinS: 1.4,
+    valle: { ideal: 95, limite: 120, falta: "Llevá los codos más atrás", consejo: "Tirá con los codos hacia la cadera y juntá los omóplatos al final de cada repetición." },
+    pico: { ideal: 150, limite: 125, falta: "Estirá los brazos del todo", consejo: "Dejá que los brazos se estiren abajo para sentir el estiramiento de la espalda." },
+    torsoBalanceo: { grados: 12, falta: "No balancees el torso", consejo: "Mantené el tronco fijo y tirá con la espalda, no con el impulso del cuerpo." },
+    colocacion: "Poné el teléfono de costado, a la altura de la cintura y a unos 2 metros. Se tienen que ver el torso y los brazos.",
+  },
+  jalon: {
+    patron: "jalon", titulo: "Jalón / dominadas", reconocido: true, senal: "codos", concentricaSube: false, repMinS: 1.5,
+    valle: { ideal: 85, limite: 115, falta: "Bajá más los codos", consejo: "Llevá la barra al pecho alto (o el mentón por arriba de la barra) con los codos hacia abajo y atrás." },
+    pico: { ideal: 155, limite: 130, falta: "Estirá los brazos arriba", consejo: "Soltá del todo arriba, con los hombros estirados, antes de la siguiente repetición." },
+    torsoBalanceo: { grados: 14, falta: "No te balancees", consejo: "Evitá tirar el cuerpo hacia atrás o patear: así la espalda trabaja menos." },
+    colocacion: "Poné el teléfono de frente o de costado, a unos 2,5 metros. Se tienen que ver los brazos y el torso.",
+  },
+  elevacionLateral: {
+    patron: "elevacionLateral", titulo: "Elevación lateral", reconocido: true, senal: "brazos", concentricaSube: true, repMinS: 1.5,
+    pico: { ideal: 80, limite: 60, falta: "Subí hasta la altura de los hombros", consejo: "Llevá los codos hasta la altura de los hombros: ahí el deltoides lateral trabaja al máximo." },
+    picoTope: { valor: 115, falta: "No subas más que los hombros", consejo: "Pasando la altura de los hombros se mete el trapecio. Frená a la altura de los hombros." },
+    valle: { ideal: 30, limite: 50, falta: "Bajá los brazos del todo", consejo: "Bajá hasta casi pegar los brazos al cuerpo para mantener la tensión en todo el recorrido." },
+    torsoBalanceo: { grados: 12, falta: "No te ayudes con el cuerpo", consejo: "Si el tronco se mueve para subir, bajá el peso y subí con los hombros, no con el impulso." },
+    colocacion: "Poné el teléfono de frente, a unos 2 metros y a la altura de la cintura. Se tienen que ver los dos brazos.",
+  },
+  triceps: {
+    patron: "triceps", titulo: "Tríceps", reconocido: true, senal: "codos", concentricaSube: true, repMinS: 1.4,
+    pico: { ideal: 155, limite: 135, falta: "Estirá del todo los codos", consejo: "Terminá cada repetición con los codos extendidos y apretá el tríceps un instante." },
+    valle: { ideal: 100, limite: 130, falta: "Dejá subir más la pesa", consejo: "Dejá que el antebrazo suba hasta unos 90° para estirar bien el tríceps antes de empujar." },
+    codosFijos: { grados: 30, falta: "Mantené los codos quietos", consejo: "Los codos tienen que quedar fijos: si se mueven, el trabajo se va a los hombros y la espalda." },
+    colocacion: "Poné el teléfono de costado, a la altura de la cintura y a unos 2 metros. Se tienen que ver los codos.",
+  },
+  sentadilla: {
+    patron: "sentadilla", titulo: "Sentadilla / zancada", reconocido: true, senal: "rodillas", concentricaSube: true, repMinS: 2.0,
+    valle: { ideal: 95, limite: 115, falta: "Bajá más", consejo: "Bajá hasta que los muslos queden paralelos al piso (rodillas en unos 90°), si tus rodillas y tu movilidad lo permiten." },
+    pico: { ideal: 160, limite: 140, falta: "Subí hasta pararte", consejo: "Terminá cada repetición bien parado, con las piernas casi estiradas." },
+    torsoInclinacion: { grados: 55, falta: "Mantené el pecho arriba", consejo: "El torso se te cae hacia adelante: mirá al frente, apretá el abdomen y, si hace falta, bajá el peso." },
+    colocacion: "Poné el teléfono de costado, a unos 2,5 metros y a la altura de la cintura. Se tiene que ver el cuerpo entero.",
+  },
+  prensa: {
+    patron: "prensa", titulo: "Prensa / hack / extensión", reconocido: true, senal: "rodillas", concentricaSube: true, repMinS: 2.0,
+    valle: { ideal: 100, limite: 125, falta: "Bajá más", consejo: "Bajá hasta unos 90°-100° de rodilla, siempre que la espalda baja se mantenga apoyada." },
+    pico: { ideal: 160, limite: 140, falta: "Subí hasta casi estirar", consejo: "Empujá hasta casi estirar las piernas, sin trabar las rodillas." },
+    colocacion: "Poné el teléfono de costado, a unos 2 metros. Se tienen que ver cadera y piernas.",
+  },
+  curlFemoral: {
+    patron: "curlFemoral", titulo: "Curl femoral", reconocido: true, senal: "rodillas", concentricaSube: false, repMinS: 1.6,
+    valle: { ideal: 70, limite: 100, falta: "Flexioná más la rodilla", consejo: "Llevá el talón lo más cerca de la cola que puedas, sin despegar la cadera." },
+    pico: { ideal: 150, limite: 125, falta: "Estirá del todo abajo", consejo: "Soltá hasta casi estirar la pierna para trabajar todo el recorrido." },
+    colocacion: "Poné el teléfono de costado, a unos 2 metros. Se tienen que ver cadera y piernas.",
+  },
+  bisagra: {
+    patron: "bisagra", titulo: "Bisagra de cadera", reconocido: true, senal: "cadera", concentricaSube: true, repMinS: 2.0,
+    valle: { ideal: 105, limite: 135, falta: "Llevá la cadera más atrás", consejo: "Empujá la cadera hacia atrás y bajá el torso con la espalda recta hasta sentir los isquios estirados." },
+    pico: { ideal: 165, limite: 148, falta: "Terminá de extender la cadera", consejo: "Terminá parado con la cadera abierta y los glúteos apretados, sin arquear la espalda." },
+    colocacion: "Poné el teléfono de costado, a unos 2,5 metros y a la altura de la cintura. Se tiene que ver el cuerpo entero.",
+  },
+};
+
+const GENERICO: Perfil = {
+  patron: "generico", titulo: "Movimiento", reconocido: false, senal: "codos", concentricaSube: true, repMinS: 0, // sin reglas propias: no se evalúa el tempo
+  colocacion: "Celular parado a la altura de la cintura. Para ejercicios de brazos alcanza con 1 metro; para piernas, que se vean enteras.",
+};
+
+/** Elige el perfil de técnica según el nombre del ejercicio (catálogo en español). */
+export function perfilDeEjercicio(nombre: string): Perfil {
+  const n = sinAcentos(nombre);
+  const es = (r: RegExp) => r.test(n);
+  if (es(/curl femoral|curl de pierna/)) return PERFILES.curlFemoral;
+  if (es(/muneca|prension|antebrazo/)) return GENERICO;
+  if (es(/curl|biceps|martillo/) && !es(/press/)) return PERFILES.curl;
+  if (es(/triceps|frances|rompecraneos|skull/)) return PERFILES.triceps;
+  if (es(/hombro|militar|arnold/) && es(/press/)) return PERFILES.pressHombro;
+  if (es(/elevacion(es)? lateral|vuelo lateral|lateral raise/)) return PERFILES.elevacionLateral;
+  if (es(/pullover|face pull|remo al menton|menton/)) return GENERICO;
+  if (es(/jalon|dominada|dorsal|pull ?up|chin ?up|pull ?down/)) return PERFILES.jalon;
+  if (es(/remo/)) return PERFILES.remo;
+  if (es(/press|fondo|flexion(es)? de brazos|push ?up/)) return PERFILES.pressPecho;
+  if (es(/sentadilla|zancada|estocada|bulgara|goblet|sissy|squat/) && !es(/hack|pendular|belt/)) return PERFILES.sentadilla;
+  if (es(/prensa|hack|pendular|belt squat|extension de cuadriceps|leg press/)) return PERFILES.prensa;
+  if (es(/peso muerto|buenos dias|hip thrust|empuje de cadera|puente de gluteo|hiperextension/)) return PERFILES.bisagra;
+  return GENERICO;
+}
+
+/** Ejercicios de un solo lado o alternados: no tiene sentido comparar izquierda con derecha. */
+export function esUnilateral(nombre: string): boolean {
+  return /a un brazo|unilateral|una pierna|1 pierna|alterna|zancada|estocada|bulgara|concentrado|unilat/.test(sinAcentos(nombre));
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+
+export type Color = "verde" | "amarillo" | "rojo";
+
+export type ClaveFallo =
+  | "valle" | "pico" | "picoTope" | "bajadaRapida" | "rebote" | "torsoBalanceo" | "torsoInclinado" | "codos" | "recorridoCorto";
+
+export type Fallo = { clave: ClaveFallo; texto: string; consejo: string; penalizacion: number };
+
+export type RepTecnica = {
+  n: number; // número de repetición (1, 2, 3...)
+  puntaje: number; // 0 a 100
+  color: Color;
+  valle: number | null;
+  pico: number | null;
+  amplitud: number | null;
+  duracionS: number; // lo que tardó la repetición completa
+  velocidad: number | null; // velocidad media de la repetición (grados por segundo)
+  fallos: Fallo[];
+};
+
+export type ProblemaSerie = { clave: string; texto: string; consejo: string; reps: number };
+
+export type InformeSerie = {
+  perfil: Perfil;
+  reps: RepTecnica[];
+  puntaje: number | null; // promedio 0-100; null si no se pudo evaluar
+  etiqueta: string;
+  color: Color;
+  problemas: ProblemaSerie[]; // de más a menos frecuente
+  aciertos: string[];
+  perdidaVelocidadPct: number | null;
+  simetriaPct: number | null; // diferencia de recorrido entre lados (0 = iguales)
+  ritmoIrregular: boolean;
+  avisoCamara: string | null; // la cámara no ve bien el movimiento: los ángulos no son fiables
+  evaluables: number; // repeticiones en las que se pudo medir
+};
+
+export const colorDePuntaje = (p: number): Color => (p >= 80 ? "verde" : p >= 60 ? "amarillo" : "rojo");
+
+export function etiquetaDePuntaje(p: number): string {
+  if (p >= 90) return "Técnica excelente";
+  if (p >= 80) return "Buena técnica";
+  if (p >= 65) return "Técnica aceptable, con detalles para pulir";
+  if (p >= 50) return "Técnica mejorable";
+  return "Corregí la técnica antes de subir peso";
+}
+
+type Series = Partial<Record<NombreSenal, number[]>>;
+
+const mediana = (a: number[]) => {
+  const s = [...a].sort((x, y) => x - y);
+  const m = Math.floor(s.length / 2);
+  return s.length === 0 ? 0 : s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
+};
+const promedio = (a: number[]) => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : 0);
+const limitar = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+
+function suavizada(serie: number[] | undefined, ventana = 1): (number | null)[] {
+  if (!serie) return [];
+  const x = serie.map((v) => (v === -1 ? null : v));
+  return x.map((_, i) => {
+    let suma = 0;
+    let n = 0;
+    for (let j = Math.max(0, i - ventana); j <= Math.min(x.length - 1, i + ventana); j++) {
+      const v = x[j];
+      if (v !== null) {
+        suma += v;
+        n++;
+      }
+    }
+    return n ? suma / n : null;
+  });
+}
+
+type Ventana = { min: number; max: number; iMin: number; iMax: number; cobertura: number };
+
+function mirar(s: (number | null)[], i0: number, i1: number): Ventana | null {
+  let min = Infinity, max = -Infinity, iMin = -1, iMax = -1, n = 0;
+  const desde = Math.max(0, i0);
+  const hasta = Math.min(s.length - 1, i1);
+  for (let i = desde; i <= hasta; i++) {
+    const v = s[i];
+    if (v === null) continue;
+    n++;
+    if (v < min) { min = v; iMin = i; }
+    if (v > max) { max = v; iMax = i; }
+  }
+  const largo = hasta - desde + 1;
+  if (largo <= 0 || n < 4 || n / largo < 0.6) return null;
+  return { min, max, iMin, iMax, cobertura: n / largo };
+}
+
+/** Rango robusto de una señal en toda la serie (p95 - p5). */
+function rangoRobusto(s: (number | null)[]): number {
+  const v = s.filter((x): x is number => x !== null).sort((a, b) => a - b);
+  if (v.length < 10) return 0;
+  return v[Math.floor(0.95 * (v.length - 1))] - v[Math.floor(0.05 * (v.length - 1))];
+}
+
+/**
+ * Si el perfil no mueve su señal principal (ej.: cámara que no ve los codos), se usa la señal que más se mueve y
+ * sin reglas propias. `absolutos` indica si la señal se mueve lo bastante como para fiarse de los ángulos
+ * (recorrido completo, etc.); si se ve poco, solo se usan comparaciones entre repeticiones.
+ */
+function senalEfectiva(perfil: Perfil, series: Series): { perfil: Perfil; coincide: boolean; absolutos: boolean } {
+  const candidatas: NombreSenal[] = ["codos", "rodillas", "cadera", "brazos"];
+  const rango = perfil.reconocido ? rangoRobusto(suavizada(series[perfil.senal])) : 0;
+  if (perfil.reconocido && rango >= 20) return { perfil, coincide: true, absolutos: rango >= 35 };
+  let mejor: NombreSenal | null = null;
+  let mejorRango = 15;
+  for (const c of candidatas) {
+    const r = rangoRobusto(suavizada(series[c]));
+    if (r > mejorRango) { mejor = c; mejorRango = r; }
+  }
+  return { perfil: { ...GENERICO, senal: mejor ?? "codos" }, coincide: false, absolutos: false };
+}
+
+export type GuiaDeRepeticiones = {
+  tiempos: number[]; // segundo de cada extremo que usó el contador (uno por repetición)
+  esPico: boolean; // true si esos extremos son picos de la señal guía; false si son valles
+};
+
+/** Evalúa cada repetición de la serie. `guia` sale del contador (los tiempos de cada repetición). */
+export function analizarRepeticiones(perfilBase: Perfil, series: Series, guia: GuiaDeRepeticiones, opciones: { unilateral?: boolean } = {}): { perfil: Perfil; reps: RepTecnica[]; coincide: boolean; absolutos: boolean } {
+  const { perfil, coincide, absolutos } = senalEfectiva(perfilBase, series);
+  const s = suavizada(series[perfil.senal]);
+  const torso = suavizada(series.torso);
+  const brazos = suavizada(series.brazos);
+  const tiempos = guia.tiempos;
+  const intervalos = tiempos.slice(1).map((t, k) => t - tiempos[k]);
+  const iv = intervalos.length ? mediana(intervalos) : 2.5;
+  const reps: RepTecnica[] = [];
+
+  tiempos.forEach((t1, k) => {
+    const t0 = k > 0 ? tiempos[k - 1] : Math.max(0, t1 - iv);
+    const i0 = Math.round(t0 * HZ);
+    const i1 = Math.round(t1 * HZ);
+    const v = mirar(s, i0, i1);
+    const duracion = t1 - t0;
+    const fallos: Fallo[] = [];
+    let valle: number | null = null, pico: number | null = null, amplitud: number | null = null;
+    let velocidad: number | null = null;
+
+    if (v) {
+      valle = v.min;
+      pico = v.max;
+      amplitud = v.max - v.min;
+      // Velocidad media de la repetición (recorrido / tiempo del ciclo): el tiempo sale de los picos del contador,
+      // que es lo más confiable; ubicar la fase de bajada con el ruido de la cámara no lo es.
+      if (duracion > 0.4) velocidad = amplitud / duracion;
+
+      const pen = (c: ClaveFallo, texto: string, consejo: string, penalizacion: number) => fallos.push({ clave: c, texto, consejo, penalizacion });
+
+      if (absolutos && perfil.valle && valle > perfil.valle.ideal) {
+        const falta = valle - perfil.valle.ideal;
+        const p = Math.round(limitar(falta / (perfil.valle.limite - perfil.valle.ideal + 10), 0, 1) * 25);
+        if (valle > perfil.valle.limite) pen("valle", perfil.valle.falta, perfil.valle.consejo, p);
+        else fallos.push({ clave: "valle", texto: "", consejo: "", penalizacion: Math.min(p, 8) }); // poco: resta pero no avisa
+      }
+      if (absolutos && perfil.pico && pico < perfil.pico.ideal) {
+        const falta = perfil.pico.ideal - pico;
+        const p = Math.round(limitar(falta / (perfil.pico.ideal - perfil.pico.limite + 10), 0, 1) * 25);
+        if (pico < perfil.pico.limite) pen("pico", perfil.pico.falta, perfil.pico.consejo, p);
+        else fallos.push({ clave: "pico", texto: "", consejo: "", penalizacion: Math.min(p, 8) });
+      }
+      if (absolutos && perfil.picoTope && pico > perfil.picoTope.valor) pen("picoTope", perfil.picoTope.falta, perfil.picoTope.consejo, 12);
+
+      if (perfil.repMinS > 0 && k > 0 && duracion < perfil.repMinS) {
+        pen("bajadaRapida", "Hacelo más despacio", "Controlá la repetición: bajá en unos 2 segundos y subí en 1 o 2. Si el peso cae o rebota, trabaja menos el músculo y castiga las articulaciones.", duracion < perfil.repMinS * 0.7 ? 15 : 8);
+      }
+    }
+
+    const t = mirar(torso, i0, i1);
+    if (t) {
+      if (perfil.torsoBalanceo && t.max - t.min > perfil.torsoBalanceo.grados) {
+        pen2(fallos, "torsoBalanceo", perfil.torsoBalanceo.falta, perfil.torsoBalanceo.consejo, 20);
+      }
+      if (perfil.torsoInclinacion && t.max > perfil.torsoInclinacion.grados) {
+        pen2(fallos, "torsoInclinado", perfil.torsoInclinacion.falta, perfil.torsoInclinacion.consejo, 20);
+      }
+    }
+    if (perfil.codosFijos) {
+      const b = mirar(brazos, i0, i1);
+      if (b && b.max - b.min > perfil.codosFijos.grados) pen2(fallos, "codos", perfil.codosFijos.falta, perfil.codosFijos.consejo, 15);
+    }
+
+    const puntaje = Math.round(limitar(100 - fallos.reduce((a, f) => a + f.penalizacion, 0), 0, 100));
+    reps.push({ n: k + 1, puntaje, color: colorDePuntaje(puntaje), valle, pico, amplitud, duracionS: Math.round(duracion * 10) / 10, velocidad, fallos });
+  });
+
+  // Recorrido que se acorta respecto de las mejores repeticiones (fatiga o trampa).
+  const amps = reps.map((r) => r.amplitud).filter((a): a is number => a !== null);
+  if (amps.length >= 4) {
+    const ref = mediana(amps);
+    for (const r of reps) {
+      if (r.amplitud !== null && r.amplitud < 0.75 * ref) {
+        r.fallos.push({ clave: "recorridoCorto", texto: "Completá el recorrido", consejo: "Las repeticiones se acortan: es señal de fatiga. Completá el movimiento o cortá la serie.", penalizacion: 15 });
+        r.puntaje = Math.max(0, r.puntaje - 15);
+        r.color = colorDePuntaje(r.puntaje);
+      }
+    }
+  }
+  void opciones;
+  return { perfil, reps, coincide, absolutos };
+}
+
+function pen2(fallos: Fallo[], clave: ClaveFallo, texto: string, consejo: string, penalizacion: number) {
+  fallos.push({ clave, texto, consejo, penalizacion });
+}
+
+const SIMETRIA: Partial<Record<NombreSenal, [NombreSenal, NombreSenal]>> = {
+  codos: ["codoIzq", "codoDer"],
+  rodillas: ["rodillaIzq", "rodillaDer"],
+  brazos: ["brazoIzq", "brazoDer"],
+};
+
+/** Informe completo de la serie: puntaje, qué corregir, qué salió bien, caída de velocidad, simetría y ritmo. */
+export function informeDeSerie(nombreEjercicio: string, series: Series, guia: GuiaDeRepeticiones): InformeSerie {
+  const base = perfilDeEjercicio(nombreEjercicio);
+  const unilateral = esUnilateral(nombreEjercicio);
+  const { perfil, reps, coincide, absolutos } = analizarRepeticiones(base, series, guia, { unilateral });
+  const evaluables = reps.filter((r) => r.amplitud !== null).length;
+
+  const problemas = new Map<string, ProblemaSerie>();
+  for (const r of reps) {
+    for (const f of r.fallos) {
+      if (!f.texto) continue;
+      const p = problemas.get(f.clave) ?? { clave: f.clave, texto: f.texto, consejo: f.consejo, reps: 0 };
+      p.reps += 1;
+      problemas.set(f.clave, p);
+    }
+  }
+
+  // Simetría entre lados (solo si el ejercicio es de dos lados y se ven los dos con claridad).
+  let simetriaPct: number | null = null;
+  const par = SIMETRIA[perfil.senal];
+  if (par && !unilateral && coincide) {
+    const si = suavizada(series[par[0]]);
+    const sd = suavizada(series[par[1]]);
+    const difs: number[] = [];
+    guia.tiempos.forEach((t1, k) => {
+      const t0 = k > 0 ? guia.tiempos[k - 1] : Math.max(0, t1 - 2.5);
+      const a = mirar(si, Math.round(t0 * HZ), Math.round(t1 * HZ));
+      const b = mirar(sd, Math.round(t0 * HZ), Math.round(t1 * HZ));
+      if (!a || !b || a.cobertura < 0.8 || b.cobertura < 0.8) return;
+      const ra = a.max - a.min;
+      const rb = b.max - b.min;
+      if (Math.max(ra, rb) < 15) return;
+      difs.push(Math.abs(ra - rb) / Math.max(ra, rb));
+    });
+    if (difs.length >= 3) simetriaPct = Math.round(mediana(difs) * 100);
+  }
+  if (simetriaPct !== null && simetriaPct >= 30) {
+    problemas.set("simetria", {
+      clave: "simetria", reps: reps.length,
+      texto: "Un lado recorre menos que el otro",
+      consejo: "Un brazo o una pierna hace menos recorrido que el otro. Igualá los dos lados y, si seguís con la diferencia, probá con mancuernas o a un solo lado. (Si el teléfono te ve de costado, esta medición puede no ser exacta.)",
+    });
+  }
+
+  // Ritmo irregular.
+  const iv = guia.tiempos.slice(1).map((t, k) => t - guia.tiempos[k]);
+  const ritmoIrregular = iv.length >= 4 && (() => {
+    const m = promedio(iv);
+    const sd = Math.sqrt(promedio(iv.map((x) => (x - m) ** 2)));
+    return m > 0 && sd / m > 0.35;
+  })();
+  if (ritmoIrregular) {
+    problemas.set("ritmo", { clave: "ritmo", reps: reps.length, texto: "Ritmo irregular", consejo: "Las repeticiones salen con tiempos distintos. Elegí un tempo (por ejemplo 2 segundos bajando y 1 subiendo) y mantenelo igual en todas." });
+  }
+
+  // Caída de velocidad de la fase de esfuerzo (primeras repeticiones contra las últimas).
+  const vel = reps.map((r) => r.velocidad).filter((v): v is number => v !== null);
+  let perdidaVelocidadPct: number | null = null;
+  if (vel.length >= 5) {
+    const mejor = Math.max(...vel.slice(0, 3));
+    const fin = promedio(vel.slice(-2));
+    if (mejor > 0) perdidaVelocidadPct = Math.round(limitar((1 - fin / mejor) * 100, 0, 90));
+  }
+
+  const lista = [...problemas.values()].sort((a, b) => b.reps - a.reps);
+  const puntajes = reps.filter((r) => r.amplitud !== null).map((r) => r.puntaje);
+  const puntaje = puntajes.length >= 2 ? Math.round(promedio(puntajes)) : null;
+
+  const aciertos: string[] = [];
+  if (puntajes.length >= 2) {
+    const sin = (c: ClaveFallo) => !lista.some((p) => p.clave === c);
+    if (perfil.reconocido && perfil.valle && perfil.pico && sin("valle") && sin("pico")) aciertos.push("Recorrido completo");
+    if (perfil.repMinS > 0 && sin("bajadaRapida")) aciertos.push("Ritmo controlado");
+    if (perfil.torsoBalanceo && sin("torsoBalanceo")) aciertos.push("Torso estable");
+    if (perfil.codosFijos && sin("codos")) aciertos.push("Codos firmes");
+    if (!ritmoIrregular && iv.length >= 4) aciertos.push("Ritmo parejo");
+    if (simetriaPct !== null && simetriaPct < 20) aciertos.push("Los dos lados parejos");
+    if (perdidaVelocidadPct !== null && perdidaVelocidadPct < 15) aciertos.push("Velocidad estable en toda la serie");
+  }
+
+  const nota = puntaje ?? 0;
+  return {
+    perfil, reps, puntaje, etiqueta: puntaje === null ? "No se pudo evaluar" : etiquetaDePuntaje(nota),
+    color: colorDePuntaje(nota), problemas: lista, aciertos, perdidaVelocidadPct, simetriaPct, ritmoIrregular, evaluables,
+    avisoCamara: base.reconocido && !absolutos ? "No pude ver bien el recorrido del movimiento, así que no juzgué la amplitud. Probá con el teléfono de costado y más lejos, con el cuerpo entero en cuadro." : null,
+  };
+}
+
+/** Frase corta para decir en voz alta justo después de una repetición (null si estuvo bien). */
+export function consejoEnVivo(rep: RepTecnica | undefined): string | null {
+  if (!rep) return null;
+  const f = [...rep.fallos].filter((x) => x.texto).sort((a, b) => b.penalizacion - a.penalizacion)[0];
+  return f ? f.texto : null;
+}
+
+/** Solo números (sin texto) para guardar junto a la serie y calibrar los umbrales con series reales. */
+export function resumenNumerico(inf: InformeSerie) {
+  return {
+    patron: inf.perfil.patron, reconocido: inf.perfil.reconocido, senal: inf.perfil.senal, puntaje: inf.puntaje,
+    perdidaVelocidadPct: inf.perdidaVelocidadPct, simetriaPct: inf.simetriaPct,
+    reps: inf.reps.map((r) => [r.puntaje, r.valle === null ? null : Math.round(r.valle), r.pico === null ? null : Math.round(r.pico), r.duracionS, r.fallos.filter((f) => f.texto).map((f) => f.clave)]),
+  };
+}
