@@ -122,7 +122,7 @@ export function ContadorCamara({
   const landmarkerRef = useRef<Landmarker | null>(null);
   const rafRef = useRef<number | null>(null);
   const wakeLockRef = useRef<{ release: () => Promise<void> } | null>(null);
-  const contadorRef = useRef(new ContadorUniversal());
+  const contadorRef = useRef(new ContadorUniversal(perfilDeEjercicio(nombre).senalesConteo ?? []));
   const activoRef = useRef(false);
   const fpsRef = useRef<number | null>(null);
   const vozRef = useRef(true);
@@ -388,6 +388,10 @@ export function ContadorCamara({
             if (perfil.torsoBalanceo && rango("torso") > perfil.torsoBalanceo.grados) alertas.push({ partes: [5, 6], texto: perfil.torsoBalanceo.falta });
             if (perfil.torsoInclinacion && (sen.torso ?? 0) > perfil.torsoInclinacion.grados) alertas.push({ partes: [5, 6], texto: perfil.torsoInclinacion.falta });
             if (perfil.codosFijos && rango("brazos") > perfil.codosFijos.grados) alertas.push({ partes: [1, 3], texto: perfil.codosFijos.falta });
+            // Plancha: la cadera se sale de la línea hombro-tobillo (positivo = caída). Aviso en vivo, no hay repeticiones.
+            if (perfil.alineacion && sen.alineacion !== undefined && Math.abs(sen.alineacion) > perfil.alineacion.margen) {
+              alertas.push({ partes: [5, 6, 8, 10], texto: sen.alineacion > 0 ? perfil.alineacion.abajo : perfil.alineacion.arriba });
+            }
             if (alertas.length) {
               rojosRef.current = { set: new Set(alertas.flatMap((a) => a.partes)), hasta: ahora + 1200 };
               cueRef.current = { texto: alertas[0].texto, t: ahora };

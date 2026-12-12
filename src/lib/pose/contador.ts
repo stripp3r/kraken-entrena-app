@@ -12,20 +12,26 @@ import { HZ, calidadDeSerie, contarSenal, type CalidadSerie, type ConteoSenal } 
 
 export type NombreSenal =
   | "codos" | "rodillas" | "cadera" | "brazos" | "altura"
-  | "codoIzq" | "codoDer" | "brazoIzq" | "brazoDer" | "rodillaIzq" | "rodillaDer" | "torso";
+  | "codoIzq" | "codoDer" | "brazoIzq" | "brazoDer" | "rodillaIzq" | "rodillaDer" | "torso"
+  | "manos" | "piernas" | "encogimiento" | "alineacion";
 
 const NOMBRES: NombreSenal[] = [
   "codos", "rodillas", "cadera", "brazos", "altura",
   "codoIzq", "codoDer", "brazoIzq", "brazoDer", "rodillaIzq", "rodillaDer", "torso",
+  "manos", "piernas", "encogimiento", "alineacion",
 ];
 
 // "torso" (inclinación del tronco) no sirve para contar: se guarda para analizar la técnica (lib/pose/tecnica.ts).
-const PARA_CONTAR = NOMBRES.filter((n) => n !== "torso");
+// Las demás señales nuevas (manos, piernas, encogimiento, alineación) tampoco cuentan por defecto: solo las pide un
+// ejercicio concreto (perfil.senalesConteo) para que el conteo del resto no cambie.
+const SOLO_TECNICA: NombreSenal[] = ["torso", "manos", "piernas", "encogimiento", "alineacion"];
+const PARA_CONTAR = NOMBRES.filter((n) => !SOLO_TECNICA.includes(n));
 
 // Rango mínimo de la señal para considerarla movimiento y no temblor (grados, o % del torso en "altura").
 const PISO: Record<NombreSenal, number> = {
   codos: 15, rodillas: 15, cadera: 15, brazos: 15, altura: 6,
   codoIzq: 15, codoDer: 15, brazoIzq: 15, brazoDer: 15, rodillaIzq: 15, rodillaDer: 15, torso: 0,
+  manos: 30, piernas: 8, encogimiento: 4, alineacion: 0,
 };
 
 // Más baja que antes (0,5): el modelo estima bien las articulaciones medio tapadas o cortadas por
@@ -35,6 +41,9 @@ const CADA_MS_EVALUAR = 300;
 const GAP_FIN_SERIE_S = 3; // sin repeticiones nuevas durante este tiempo (o 2,2 intervalos) = serie terminada
 
 const aPunto3 = (p: Punto): Punto3 => ({ x: p.x, y: p.y, z: p.z ?? 0 });
+const restar3 = (a: Punto3, b: Punto3): Punto3 => ({ x: a.x - b.x, y: a.y - b.y, z: a.z - b.z });
+const distancia = (a: Punto, b: Punto) => Math.hypot(a.x - b.x, a.y - b.y, (a.z ?? 0) - (b.z ?? 0));
+const medio = (a: Punto, b: Punto): Punto => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, z: ((a.z ?? 0) + (b.z ?? 0)) / 2 });
 
 // ---- Señales ----
 
@@ -91,6 +100,36 @@ export function calcularSenales(mundo: Punto[] | undefined, vis: Punto[] | undef
   poner("brazoDer", brazoDer);
   poner("rodillaIzq", rodIzq);
   poner("rodillaDer", rodDer);
+  // Distancia entre las muñecas en % del ancho de hombros (aperturas, cruces, vuelos).
+  if (visibleEn(mundo, vis, P.munecaIzq) && visibleEn(mundo, vis, P.munecaDer) && visibleEn(mundo, vis, P.hombroIzq) && visibleEn(mundo, vis, P.hombroDer)) {
+    const ancho = distancia(mundo[P.hombroIzq], mundo[P.hombroDer]);
+    if (ancho > 0.05) s.manos = (distancia(mundo[P.munecaIzq], mundo[P.munecaDer]) / ancho) * 100;
+  }
+  // Apertura de las piernas: ángulo entre los dos muslos (abducciones, patadas, aductores).
+  if (visibleEn(mundo, vis, P.caderaIzq) && visibleEn(mundo, vis, P.caderaDer) && visibleEn(mundo, vis, P.rodillaIzq) && visibleEn(mundo, vis, P.rodillaDer)) {
+    const a = restar3(aPunto3(mundo[P.rodillaIzq]), aPunto3(mundo[P.caderaIzq]));
+    const b = restar3(aPunto3(mundo[P.rodillaDer]), aPunto3(mundo[P.caderaDer]));
+    const n = Math.hypot(a.x, a.y, a.z) * Math.hypot(b.x, b.y, b.z);
+    if (n > 0) s.piernas = (Math.acos(Math.min(1, Math.max(-1, (a.x * b.x + a.y * b.y + a.z * b.z) / n))) * 180) / Math.PI;
+  }
+  // Encogimientos: distancia oreja-hombro en % del largo del torso (baja cuando los hombros suben).
+  if (visibleEn(mundo, vis, P.orejaIzq) && visibleEn(mundo, vis, P.orejaDer) && visibleEn(mundo, vis, P.hombroIzq) && visibleEn(mundo, vis, P.hombroDer) && visibleEn(mundo, vis, P.caderaIzq) && visibleEn(mundo, vis, P.caderaDer)) {
+    const torso = distancia(medio(mundo[P.hombroIzq], mundo[P.hombroDer]), medio(mundo[P.caderaIzq], mundo[P.caderaDer]));
+    if (torso > 0.1) s.encogimiento = (((distancia(mundo[P.orejaIzq], mundo[P.hombroIzq]) + distancia(mundo[P.orejaDer], mundo[P.hombroDer])) / 2) / torso) * 100;
+  }
+  // Plancha: cuánto se sale la cadera de la línea hombro-tobillo, en % del torso (positivo = cadera caída). Se mide en la imagen.
+  {
+    const img = vis ?? mundo;
+    const lado = ((img[P.hombroIzq]?.visibility ?? 0) + (img[P.caderaIzq]?.visibility ?? 0) + (img[P.tobilloIzq]?.visibility ?? 0)) >= ((img[P.hombroDer]?.visibility ?? 0) + (img[P.caderaDer]?.visibility ?? 0) + (img[P.tobilloDer]?.visibility ?? 0)) ? "Izq" : "Der";
+    const h = img[lado === "Izq" ? P.hombroIzq : P.hombroDer];
+    const c = img[lado === "Izq" ? P.caderaIzq : P.caderaDer];
+    const t = img[lado === "Izq" ? P.tobilloIzq : P.tobilloDer];
+    if (h && c && t && Math.min(h.visibility ?? 1, c.visibility ?? 1, t.visibility ?? 1) >= VISIBILIDAD_MINIMA && Math.abs(t.x - h.x) > 0.15) {
+      const yLinea = h.y + ((c.x - h.x) * (t.y - h.y)) / (t.x - h.x);
+      const torso = Math.hypot(c.x - h.x, c.y - h.y);
+      if (torso > 0.05) s.alineacion = ((c.y - yLinea) / torso) * 100;
+    }
+  }
   // Inclinación del tronco respecto de la vertical (0 = erguido). Sirve para detectar balanceo o arqueo.
   const tIzq = anguloVertical(mundo, vis, P.caderaIzq, P.hombroIzq);
   const tDer = anguloVertical(mundo, vis, P.caderaDer, P.hombroDer);
@@ -150,12 +189,12 @@ type Decision = {
 
 const SIN_DECISION: Decision = { repeticiones: 0, senal: null, confianza: null, conteo: null, ultimoPicoS: null, intervaloS: 0 };
 
-function decidir(conteos: Partial<Record<NombreSenal, ConteoSenal>>): Decision {
+function decidir(conteos: Partial<Record<NombreSenal, ConteoSenal>>, extras: NombreSenal[] = []): Decision {
   const lista: Candidato[] = [];
   const agregar = (nombre: string, c: ConteoSenal | null | undefined) => {
     if (c && c.valido) lista.push({ nombre, conteo: c, n: c.n });
   };
-  for (const n of ["codos", "rodillas", "cadera", "brazos", "altura"] as const) agregar(n, conteos[n]);
+  for (const n of ["codos", "rodillas", "cadera", "brazos", "altura", ...extras] as NombreSenal[]) agregar(n, conteos[n]);
   const pares: [string, NombreSenal, NombreSenal][] = [
     ["codos·lados", "codoIzq", "codoDer"],
     ["brazos·lados", "brazoIzq", "brazoDer"],
@@ -215,6 +254,9 @@ export class ContadorUniversal {
   private decision: Decision = SIN_DECISION;
   private congelada: EstadoContador | null = null;
   private ultimas: Partial<Record<NombreSenal, number>> = {};
+
+  /** `extras`: señales que este ejercicio además debe mirar para contar (ver perfil.senalesConteo). */
+  constructor(private readonly extras: NombreSenal[] = []) {}
   private ignorarFinHasta = -1; // tras reanudar, la serie solo vuelve a terminar si hay un pico posterior a este instante
 
   reset() {
@@ -325,8 +367,8 @@ export class ContadorUniversal {
       if (tMs - this.ultimaEvaluacion >= CADA_MS_EVALUAR && (this.series.codos?.length ?? 0) >= 25) {
         this.ultimaEvaluacion = tMs;
         const conteos: Partial<Record<NombreSenal, ConteoSenal>> = {};
-        for (const n of PARA_CONTAR) conteos[n] = contarSenal(this.series[n] ?? [], PISO[n]);
-        this.decision = decidir(conteos);
+        for (const n of [...PARA_CONTAR, ...this.extras]) conteos[n] = contarSenal(this.series[n] ?? [], PISO[n]);
+        this.decision = decidir(conteos, this.extras);
       }
     }
 

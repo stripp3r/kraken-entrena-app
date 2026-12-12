@@ -18,7 +18,9 @@ const HZ = 10; // las señales se muestrean a 10 Hz (igual que lib/pose/picos.ts
 
 export type Patron =
   | "curl" | "pressPecho" | "pressHombro" | "remo" | "jalon" | "elevacionLateral" | "triceps"
-  | "sentadilla" | "prensa" | "curlFemoral" | "bisagra" | "generico";
+  | "sentadilla" | "prensa" | "curlFemoral" | "bisagra" | "aperturaPecho" | "vueloPosterior" | "elevacionFrontal"
+  | "remoMenton" | "pullover" | "encogimiento" | "gemelos" | "abdominales" | "elevacionPiernas" | "abduccion" | "aduccion"
+  | "nordico" | "plancha" | "cargaCaminando" | "isometrico" | "cuello" | "generico";
 
 type Extremo = { ideal: number; limite: number; falta: string; consejo: string };
 
@@ -36,6 +38,11 @@ export type Perfil = {
   torsoBalanceo?: { grados: number; falta: string; consejo: string }; // cuánto puede variar la inclinación del torso
   torsoInclinacion?: { grados: number; falta: string; consejo: string }; // inclinación máxima aceptable
   codosFijos?: { grados: number; falta: string; consejo: string }; // cuánto puede moverse el brazo (hombro->codo)
+  codosQuietos?: { grados: number; falta: string; consejo: string }; // cuánto puede flexionarse el codo (aperturas, vuelos, encogimientos)
+  alineacion?: { margen: number; arriba: string; abajo: string }; // plancha: cuánto puede salirse la cadera de la línea hombro-tobillo (aviso en vivo)
+  rangoMin?: number; // cuánto tiene que moverse la señal para fiarse de ella (por defecto 20)
+  soloRelativo?: boolean; // la señal no está en grados: no se juzga el recorrido absoluto, solo entre repeticiones
+  senalesConteo?: NombreSenal[]; // señales extra que el contador debe mirar para este ejercicio
   repMinS: number; // una repetición completa que dura menos que esto es "muy rápida" (0 = no se evalúa)
   colocacion: string; // dónde poner el teléfono
 };
@@ -119,30 +126,146 @@ const PERFILES: Record<Exclude<Patron, "generico">, Perfil> = {
     pico: { ideal: 165, limite: 148, falta: "Terminá de extender la cadera", consejo: "Terminá parado con la cadera abierta y los glúteos apretados, sin arquear la espalda." },
     colocacion: "Poné el teléfono de costado, a unos 2,5 metros y a la altura de la cintura. Se tiene que ver el cuerpo entero.",
   },
+  aperturaPecho: {
+    patron: "aperturaPecho", titulo: "Apertura / cruce de pecho", reconocido: true, senal: "manos", concentricaSube: false, repMinS: 1.6, soloRelativo: true, rangoMin: 30, senalesConteo: ["manos"],
+    torsoBalanceo: { grados: 10, falta: "No arquees la espalda", consejo: "Mantené el pecho arriba y el torso quieto; el movimiento sale de los brazos, no de la espalda." },
+    codosQuietos: { grados: 35, falta: "Mantené los codos con la misma flexión", consejo: "En las aperturas los codos quedan apenas flexionados y fijos. Si los flexionás y estirás, se convierte en un press y el pecho trabaja menos." },
+    colocacion: "Poné el teléfono de frente, a unos 2 metros y a la altura del pecho. Se tienen que ver las dos manos.",
+  },
+  vueloPosterior: {
+    patron: "vueloPosterior", titulo: "Vuelo posterior", reconocido: true, senal: "brazos", concentricaSube: true, repMinS: 1.4,
+    pico: { ideal: 70, limite: 45, falta: "Subí más los brazos", consejo: "Abrí los brazos hasta la altura del torso, llevando los codos hacia atrás y apretando la espalda alta." },
+    torsoBalanceo: { grados: 12, falta: "No te ayudes con el cuerpo", consejo: "Mantené el torso quieto: si te balanceás, el hombro posterior trabaja menos." },
+    codosQuietos: { grados: 40, falta: "Mantené los codos con la misma flexión", consejo: "Los codos quedan apenas flexionados y fijos todo el movimiento." },
+    colocacion: "Poné el teléfono de frente o de costado, a unos 2 metros. Se tienen que ver los brazos y el torso.",
+  },
+  elevacionFrontal: {
+    patron: "elevacionFrontal", titulo: "Elevación frontal", reconocido: true, senal: "brazos", concentricaSube: true, repMinS: 1.4,
+    pico: { ideal: 80, limite: 60, falta: "Subí hasta la altura de los hombros", consejo: "Subí los brazos hasta la altura de los ojos o los hombros, sin pasarte." },
+    picoTope: { valor: 115, falta: "No subas tanto", consejo: "Pasando la altura de la cabeza se carga el cuello y el hombro. Frená a la altura de los hombros." },
+    valle: { ideal: 30, limite: 50, falta: "Bajá los brazos del todo", consejo: "Bajá hasta casi apoyar los brazos para mantener la tensión en todo el recorrido." },
+    torsoBalanceo: { grados: 12, falta: "No te ayudes con el cuerpo", consejo: "Si el tronco se balancea para subir, bajá el peso." },
+    colocacion: "Poné el teléfono de costado, a unos 2 metros y a la altura de la cintura. Se tienen que ver los brazos.",
+  },
+  remoMenton: {
+    patron: "remoMenton", titulo: "Remo al mentón", reconocido: true, senal: "brazos", concentricaSube: true, repMinS: 1.4,
+    pico: { ideal: 70, limite: 50, falta: "Subí más los codos", consejo: "Subí los codos hasta la altura de los hombros, siempre por encima de las manos." },
+    picoTope: { valor: 105, falta: "No subas tanto los codos", consejo: "Pasar la altura de los hombros carga de más el hombro. Frená a esa altura." },
+    torsoBalanceo: { grados: 10, falta: "No te balancees", consejo: "Mantené el torso quieto y parado; la fuerza sale de los hombros y el trapecio." },
+    colocacion: "Poné el teléfono de frente, a unos 2 metros. Se tienen que ver los codos y las manos.",
+  },
+  pullover: {
+    patron: "pullover", titulo: "Pullover", reconocido: true, senal: "brazos", concentricaSube: false, repMinS: 1.6, soloRelativo: true,
+    codosQuietos: { grados: 40, falta: "Mantené los codos con la misma flexión", consejo: "Los codos quedan apenas flexionados y fijos: el movimiento sale del hombro y la espalda, no de los codos." },
+    torsoBalanceo: { grados: 14, falta: "No arquees la espalda", consejo: "Mantené las costillas abajo y el torso quieto." },
+    colocacion: "Poné el teléfono de costado, a unos 2 metros. Se tienen que ver brazos y torso.",
+  },
+  encogimiento: {
+    patron: "encogimiento", titulo: "Encogimiento de hombros", reconocido: true, senal: "encogimiento", concentricaSube: false, repMinS: 1.2, soloRelativo: true, rangoMin: 4, senalesConteo: ["encogimiento"],
+    codosQuietos: { grados: 25, falta: "No flexiones los codos", consejo: "Subí solo los hombros, con los brazos estirados: si flexionás los codos, el trapecio trabaja menos." },
+    torsoBalanceo: { grados: 8, falta: "No te balancees", consejo: "Mantené el cuerpo quieto y subí los hombros en línea recta hacia las orejas, sin rotarlos." },
+    colocacion: "Poné el teléfono de frente, a unos 2 metros. Se tienen que ver los hombros y las orejas.",
+  },
+  gemelos: {
+    patron: "gemelos", titulo: "Gemelos", reconocido: true, senal: "altura", concentricaSube: true, repMinS: 1.4, soloRelativo: true, rangoMin: 6,
+    torsoBalanceo: { grados: 8, falta: "No te balancees", consejo: "Mantené el cuerpo erguido y quieto: subí y bajá solo con los tobillos, con pausa arriba y abajo." },
+    colocacion: "Poné el teléfono de costado o de frente, a unos 2 metros. Se tiene que ver el cuerpo de la cintura a los pies.",
+  },
+  abdominales: {
+    patron: "abdominales", titulo: "Abdominales", reconocido: true, senal: "cadera", concentricaSube: false, repMinS: 1.2, soloRelativo: true,
+    colocacion: "Poné el teléfono de costado, a unos 2 metros y a la altura del cuerpo. Se tiene que ver el cuerpo entero.",
+  },
+  elevacionPiernas: {
+    patron: "elevacionPiernas", titulo: "Elevación de piernas", reconocido: true, senal: "cadera", concentricaSube: false, repMinS: 1.6,
+    valle: { ideal: 100, limite: 130, falta: "Subí más las piernas", consejo: "Llevá las piernas al menos hasta la altura de la cadera, con la espalda baja pegada, sin balancear el cuerpo." },
+    pico: { ideal: 150, limite: 120, falta: "Bajá las piernas del todo", consejo: "Bajá controlado hasta casi estirar la cadera, sin perder la tensión del abdomen." },
+    torsoBalanceo: { grados: 15, falta: "No te balancees", consejo: "Evitá el impulso: subí las piernas con el abdomen y bajá en 2 segundos." },
+    colocacion: "Poné el teléfono de costado, a unos 2,5 metros. Se tiene que ver el cuerpo entero.",
+  },
+  abduccion: {
+    patron: "abduccion", titulo: "Patada / abducción de cadera", reconocido: true, senal: "piernas", concentricaSube: true, repMinS: 1.4, soloRelativo: true, rangoMin: 8, senalesConteo: ["piernas"],
+    torsoBalanceo: { grados: 10, falta: "No te inclines ni te balancees", consejo: "Mantené el tronco quieto: si se mueve, el glúteo trabaja menos y la espalda baja se carga." },
+    colocacion: "Poné el teléfono de frente o de atrás según el ejercicio, a unos 2 metros. Se tienen que ver las dos piernas.",
+  },
+  aduccion: {
+    patron: "aduccion", titulo: "Aducción de cadera", reconocido: true, senal: "piernas", concentricaSube: false, repMinS: 1.4, soloRelativo: true, rangoMin: 8, senalesConteo: ["piernas"],
+    torsoBalanceo: { grados: 10, falta: "No te balancees", consejo: "Mantené el tronco quieto y cerrá las piernas con control." },
+    colocacion: "Poné el teléfono de frente, a unos 2 metros. Se tienen que ver las dos piernas.",
+  },
+  nordico: {
+    patron: "nordico", titulo: "Femorales nórdicos", reconocido: true, senal: "rodillas", concentricaSube: true, repMinS: 2.0, soloRelativo: true,
+    torsoBalanceo: { grados: 14, falta: "Mantené el cuerpo en línea", consejo: "Bajá todo el cuerpo recto, desde las rodillas hasta la cabeza, sin doblarte en la cadera." },
+    colocacion: "Poné el teléfono de costado, a unos 2,5 metros. Se tiene que ver el cuerpo entero.",
+  },
+  plancha: {
+    patron: "plancha", titulo: "Plancha", reconocido: true, senal: "altura", concentricaSube: true, repMinS: 0, soloRelativo: true,
+    alineacion: { margen: 9, arriba: "Bajá la cadera: alineá el cuerpo", abajo: "Subí la cadera: no dejes caer la espalda baja" },
+    colocacion: "Poné el teléfono de costado, a unos 2 metros y a la altura del piso. Se tiene que ver el cuerpo entero, de la cabeza a los pies. Acá te corrijo la postura en vivo.",
+  },
+  cargaCaminando: {
+    patron: "cargaCaminando", titulo: "Caminata con carga", reconocido: true, senal: "altura", concentricaSube: true, repMinS: 0, soloRelativo: true,
+    torsoInclinacion: { grados: 14, falta: "Mantené el torso erguido", consejo: "Caminá con el pecho arriba, los hombros atrás y el abdomen firme; no te inclines hacia adelante ni hacia un costado." },
+    colocacion: "Poné el teléfono de frente o de costado, a unos 3 metros. Se tiene que ver el cuerpo entero. Acá te corrijo la postura en vivo.",
+  },
+  isometrico: {
+    patron: "isometrico", titulo: "Ejercicio isométrico", reconocido: true, senal: "altura", concentricaSube: true, repMinS: 0, soloRelativo: true,
+    torsoInclinacion: { grados: 45, falta: "Mantené el pecho arriba", consejo: "Sostené la posición con el pecho arriba y el abdomen firme; si el torso se cae hacia adelante, bajá un poco la exigencia." },
+    colocacion: "Poné el teléfono de costado, a unos 2,5 metros. Se tiene que ver el cuerpo entero. Acá te corrijo la postura en vivo.",
+  },
+  cuello: {
+    patron: "cuello", titulo: "Cuello", reconocido: true, senal: "codos", concentricaSube: true, repMinS: 2.5, soloRelativo: true,
+    colocacion: "Poné el teléfono de costado, a 1,5 metros. Hacelo siempre lento, con poco peso y sin impulso.",
+  },
 };
 
 const GENERICO: Perfil = {
-  patron: "generico", titulo: "Movimiento", reconocido: false, senal: "codos", concentricaSube: true, repMinS: 0, // sin reglas propias: no se evalúa el tempo
+  patron: "generico", titulo: "Movimiento", reconocido: false, senal: "codos", concentricaSube: true, repMinS: 1.0, // sin reglas propias: solo ritmo, recorrido relativo y velocidad
   colocacion: "Celular parado a la altura de la cintura. Para ejercicios de brazos alcanza con 1 metro; para piernas, que se vean enteras.",
 };
 
-/** Elige el perfil de técnica según el nombre del ejercicio (catálogo en español). */
+/**
+ * Elige el perfil de técnica según el nombre del ejercicio (catálogo en español). Va de lo más específico a lo más
+ * general. Todos los ejercicios del catálogo caen en una familia; `generico` es solo la red de seguridad.
+ */
 export function perfilDeEjercicio(nombre: string): Perfil {
   const n = sinAcentos(nombre);
   const es = (r: RegExp) => r.test(n);
-  if (es(/curl femoral|curl de pierna/)) return PERFILES.curlFemoral;
+  // Movimientos sin repeticiones o con una medición propia.
+  if (es(/plancha frontal/)) return PERFILES.plancha;
+  if (es(/farmer|caminata|paseo del granjero/)) return PERFILES.cargaCaminando;
+  if (es(/cuello/)) return PERFILES.cuello;
+  if (es(/isometric/)) return PERFILES.isometrico;
   if (es(/muneca|prension|antebrazo/)) return GENERICO;
+  // Piernas y glúteos.
+  if (es(/elevacion de talon|gemelo|burro|calf/)) return PERFILES.gemelos;
+  if (es(/nordic|nordico/)) return PERFILES.nordico;
+  if (es(/curl femoral|curl de pierna/)) return PERFILES.curlFemoral;
+  if (es(/aductor|aduccion|abductores internos/)) return PERFILES.aduccion;
+  if (es(/abduccion|abductor|patada de gluteo|activacion de gluteo|patada de tijera/) && !es(/hip thrust/)) return PERFILES.abduccion;
+  // Tren superior: aperturas, vuelos y elevaciones.
+  if (es(/pullover|pull over/)) return PERFILES.pullover;
+  if (es(/encogimiento|shrug/)) return PERFILES.encogimiento;
+  if (es(/vuelo posterior|deltoides? posterior|pajaro|apertura con banda para deltoide|reverse fly|rear delt/)) return PERFILES.vueloPosterior;
+  if (es(/apertura|cruce|pec deck|crossover|vuelo de pecho|fly/)) return PERFILES.aperturaPecho;
+  if (es(/elevacion(es)? lateral|vuelo lateral|lateral raise/)) return PERFILES.elevacionLateral;
+  if (es(/elevacion(es)? frontal|vuelo frontal|front raise/)) return PERFILES.elevacionFrontal;
+  if (es(/remo al menton|upright/)) return PERFILES.remoMenton;
+  if (es(/face pull/)) return PERFILES.remo;
+  // Brazos.
   if (es(/curl|biceps|martillo/) && !es(/press/)) return PERFILES.curl;
   if (es(/triceps|frances|rompecraneos|skull/)) return PERFILES.triceps;
-  if (es(/hombro|militar|arnold/) && es(/press/)) return PERFILES.pressHombro;
-  if (es(/elevacion(es)? lateral|vuelo lateral|lateral raise/)) return PERFILES.elevacionLateral;
-  if (es(/pullover|face pull|remo al menton|menton/)) return GENERICO;
+  // Empujes y tirones.
+  if ((es(/hombro|militar|arnold/) && es(/press/)) || es(/handstand|parada de manos/)) return PERFILES.pressHombro;
   if (es(/jalon|dominada|dorsal|pull ?up|chin ?up|pull ?down/)) return PERFILES.jalon;
-  if (es(/remo/)) return PERFILES.remo;
-  if (es(/press|fondo|flexion(es)? de brazos|push ?up/)) return PERFILES.pressPecho;
-  if (es(/sentadilla|zancada|estocada|bulgara|goblet|sissy|squat/) && !es(/hack|pendular|belt/)) return PERFILES.sentadilla;
+  if (es(/remo|meadows/)) return PERFILES.remo;
+  if (es(/press|fondo|flexion(es)? (de brazos|con|en)|push ?up/)) return PERFILES.pressPecho;
+  // Piernas.
+  if (es(/sentadilla|zancada|estocada|bulgara|goblet|sissy|squat|step ?up/) && !es(/hack|pendular|belt/)) return PERFILES.sentadilla;
   if (es(/prensa|hack|pendular|belt squat|extension de cuadriceps|leg press/)) return PERFILES.prensa;
   if (es(/peso muerto|buenos dias|hip thrust|empuje de cadera|puente de gluteo|hiperextension/)) return PERFILES.bisagra;
+  // Abdomen.
+  if (es(/elevacion de (piernas|rodillas)|v-?up/)) return PERFILES.elevacionPiernas;
+  if (es(/crunch|abdominal|sit-?up|giro|toe touch|oblicu|rueda|plancha lateral|elevacion de cadera en plancha/)) return PERFILES.abdominales;
   return GENERICO;
 }
 
@@ -156,7 +279,7 @@ export function esUnilateral(nombre: string): boolean {
 export type Color = "verde" | "amarillo" | "rojo";
 
 export type ClaveFallo =
-  | "valle" | "pico" | "picoTope" | "bajadaRapida" | "rebote" | "torsoBalanceo" | "torsoInclinado" | "codos" | "recorridoCorto";
+  | "valle" | "pico" | "picoTope" | "bajadaRapida" | "rebote" | "torsoBalanceo" | "torsoInclinado" | "codos" | "codosFlex" | "recorridoCorto";
 
 export type Fallo = { clave: ClaveFallo; texto: string; consejo: string; penalizacion: number };
 
@@ -251,20 +374,25 @@ function rangoRobusto(s: (number | null)[]): number {
   return v[Math.floor(0.95 * (v.length - 1))] - v[Math.floor(0.05 * (v.length - 1))];
 }
 
+// Cuánto tiene que moverse cada señal para fiarse de ella (grados; "manos", "encogimiento" y "altura" son % del cuerpo).
+const RANGO_MINIMO: Partial<Record<NombreSenal, number>> = { manos: 30, piernas: 8, encogimiento: 4, altura: 6 };
+
 /**
  * Si el perfil no mueve su señal principal (ej.: cámara que no ve los codos), se usa la señal que más se mueve y
  * sin reglas propias. `absolutos` indica si la señal se mueve lo bastante como para fiarse de los ángulos
  * (recorrido completo, etc.); si se ve poco, solo se usan comparaciones entre repeticiones.
  */
 function senalEfectiva(perfil: Perfil, series: Series): { perfil: Perfil; coincide: boolean; absolutos: boolean } {
-  const candidatas: NombreSenal[] = ["codos", "rodillas", "cadera", "brazos"];
+  const candidatas: NombreSenal[] = ["codos", "rodillas", "cadera", "brazos", "manos", "piernas", "encogimiento", "altura"];
+  const minimo = perfil.rangoMin ?? RANGO_MINIMO[perfil.senal] ?? 20;
   const rango = perfil.reconocido ? rangoRobusto(suavizada(series[perfil.senal])) : 0;
-  if (perfil.reconocido && rango >= 20) return { perfil, coincide: true, absolutos: rango >= 35 };
+  if (perfil.reconocido && rango >= minimo) return { perfil, coincide: true, absolutos: !perfil.soloRelativo && rango >= Math.max(35, minimo) };
   let mejor: NombreSenal | null = null;
-  let mejorRango = 15;
+  let mejorRango = 0;
   for (const c of candidatas) {
     const r = rangoRobusto(suavizada(series[c]));
-    if (r > mejorRango) { mejor = c; mejorRango = r; }
+    const piso = RANGO_MINIMO[c] ?? 15;
+    if (r > piso && r / piso > (mejor ? mejorRango / (RANGO_MINIMO[mejor] ?? 15) : 1)) { mejor = c; mejorRango = r; }
   }
   return { perfil: { ...GENERICO, senal: mejor ?? "codos" }, coincide: false, absolutos: false };
 }
@@ -332,6 +460,10 @@ export function analizarRepeticiones(perfilBase: Perfil, series: Series, guia: G
       if (perfil.torsoInclinacion && t.max > perfil.torsoInclinacion.grados) {
         pen2(fallos, "torsoInclinado", perfil.torsoInclinacion.falta, perfil.torsoInclinacion.consejo, 20);
       }
+    }
+    if (perfil.codosQuietos) {
+      const c = mirar(suavizada(series.codos), i0, i1);
+      if (c && c.max - c.min > perfil.codosQuietos.grados) pen2(fallos, "codosFlex", perfil.codosQuietos.falta, perfil.codosQuietos.consejo, 15);
     }
     if (perfil.codosFijos) {
       const b = mirar(brazos, i0, i1);
@@ -439,10 +571,11 @@ export function informeDeSerie(nombreEjercicio: string, series: Series, guia: Gu
   const aciertos: string[] = [];
   if (puntajes.length >= 2) {
     const sin = (c: ClaveFallo) => !lista.some((p) => p.clave === c);
-    if (perfil.reconocido && perfil.valle && perfil.pico && sin("valle") && sin("pico")) aciertos.push("Recorrido completo");
+    if (perfil.reconocido && coincide && absolutos && (perfil.valle || perfil.pico) && sin("valle") && sin("pico")) aciertos.push("Recorrido completo");
     if (perfil.repMinS > 0 && sin("bajadaRapida")) aciertos.push("Ritmo controlado");
     if (perfil.torsoBalanceo && sin("torsoBalanceo")) aciertos.push("Torso estable");
     if (perfil.codosFijos && sin("codos")) aciertos.push("Codos firmes");
+    if (perfil.codosQuietos && sin("codosFlex")) aciertos.push("Codos fijos");
     if (!ritmoIrregular && iv.length >= 4) aciertos.push("Ritmo parejo");
     if (simetriaPct !== null && simetriaPct < 20) aciertos.push("Los dos lados parejos");
     if (perdidaVelocidadPct !== null && perdidaVelocidadPct < 15) aciertos.push("Velocidad estable en toda la serie");
@@ -452,7 +585,7 @@ export function informeDeSerie(nombreEjercicio: string, series: Series, guia: Gu
   return {
     perfil, reps, puntaje, etiqueta: puntaje === null ? "No se pudo evaluar" : etiquetaDePuntaje(nota),
     color: colorDePuntaje(nota), problemas: lista, aciertos, perdidaVelocidadPct, simetriaPct, ritmoIrregular, evaluables,
-    avisoCamara: base.reconocido && !absolutos ? "No pude ver bien el recorrido del movimiento, así que no juzgué la amplitud. Probá con el teléfono de costado y más lejos, con el cuerpo entero en cuadro." : null,
+    avisoCamara: base.reconocido && !base.soloRelativo && !absolutos ? "No pude ver bien el recorrido del movimiento, así que no juzgué la amplitud. Probá con el teléfono de costado y más lejos, con el cuerpo entero en cuadro." : null,
   };
 }
 
