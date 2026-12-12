@@ -383,7 +383,7 @@ const RANGO_MINIMO: Partial<Record<NombreSenal, number>> = { manos: 30, piernas:
  * (recorrido completo, etc.); si se ve poco, solo se usan comparaciones entre repeticiones.
  */
 function senalEfectiva(perfil: Perfil, series: Series): { perfil: Perfil; coincide: boolean; absolutos: boolean } {
-  const candidatas: NombreSenal[] = ["codos", "rodillas", "cadera", "brazos", "manos", "piernas", "encogimiento", "altura"];
+  const candidatas: NombreSenal[] = ["codos", "rodillas", "cadera", "brazos", ...(perfil.senalesConteo ?? [])];
   const minimo = perfil.rangoMin ?? RANGO_MINIMO[perfil.senal] ?? 20;
   const rango = perfil.reconocido ? rangoRobusto(suavizada(series[perfil.senal])) : 0;
   if (perfil.reconocido && rango >= minimo) return { perfil, coincide: true, absolutos: !perfil.soloRelativo && rango >= Math.max(35, minimo) };
