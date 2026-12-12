@@ -471,3 +471,37 @@ export function resumenNumerico(inf: InformeSerie) {
     reps: inf.reps.map((r) => [r.puntaje, r.valle === null ? null : Math.round(r.valle), r.pico === null ? null : Math.round(r.pico), r.duracionS, r.fallos.filter((f) => f.texto).map((f) => f.clave)]),
   };
 }
+
+/**
+ * Qué hacer con la próxima serie, como lo diría un entrenador: según las repeticiones contra el rango del plan,
+ * la calidad de la técnica, cuánto cayó la velocidad y cómo vino la serie anterior. Es doble progresión:
+ * al llegar al tope del rango con buena técnica, se sube el peso.
+ */
+export function recomendacionDeSerie(d: {
+  reps: number;
+  repsMin?: number | null;
+  repsMax?: number | null;
+  puntaje: number | null;
+  perdidaVelocidadPct: number | null;
+  anterior?: { reps: number | null; peso: number | null } | null;
+}): string[] {
+  const out: string[] = [];
+  const { reps, repsMin, repsMax, puntaje } = d;
+  const buena = puntaje === null || puntaje >= 75;
+  if (repsMin && repsMax && reps > 0) {
+    if (reps >= repsMax && buena) out.push(`Llegaste al tope del rango (${repsMax}) con buena técnica: en la próxima serie subí un poco el peso (2,5 a 5 %) y volvé a ${repsMin}-${repsMax}.`);
+    else if (reps >= repsMax) out.push("Llegaste a las repeticiones pero la técnica se puede mejorar: no subas el peso todavía, primero corregí lo que te marqué.");
+    else if (reps >= repsMin) out.push(`Estás dentro del rango (${repsMin}-${repsMax}): mantené el peso e intentá sumar una repetición.`);
+    else out.push(`Quedaste por debajo del rango (${repsMin}-${repsMax}): en la próxima serie bajá un poco el peso para entrar en el rango con buena técnica.`);
+  }
+  if (d.anterior?.reps && reps > 0) {
+    const dif = reps - d.anterior.reps;
+    const peso = d.anterior.peso ? ` con ${String(d.anterior.peso).replace(".", ",")} kg` : "";
+    out.push(dif > 0 ? `Mejoraste: ${dif} ${dif === 1 ? "repetición" : "repeticiones"} más que en tu serie anterior (${d.anterior.reps}${peso}).` : dif < 0 ? `Hiciste ${-dif} ${dif === -1 ? "repetición" : "repeticiones"} menos que en la serie anterior (${d.anterior.reps}${peso}); es normal por la fatiga, descansá bien entre series.` : `Igualaste tu serie anterior (${d.anterior.reps}${peso}).`);
+  }
+  if (d.perdidaVelocidadPct !== null) {
+    if (d.perdidaVelocidadPct >= 35) out.push("Terminaste muy cerca del fallo: descansá 2 a 3 minutos antes de la siguiente serie.");
+    else if (d.perdidaVelocidadPct < 12 && repsMax && reps >= repsMax) out.push("La velocidad casi no cayó: te sobraba fuerza, hay margen para más peso.");
+  }
+  return out;
+}

@@ -214,6 +214,7 @@ export class ContadorUniversal {
   private tCaminando = -1e9;
   private decision: Decision = SIN_DECISION;
   private congelada: EstadoContador | null = null;
+  private ultimas: Partial<Record<NombreSenal, number>> = {};
   private ignorarFinHasta = -1; // tras reanudar, la serie solo vuelve a terminar si hay un pico posterior a este instante
 
   reset() {
@@ -279,8 +280,14 @@ export class ContadorUniversal {
     return horizontal > 0.5 || total > 1.1;
   }
 
+  /** Señales del último cuadro (ángulos de codos, torso, etc.), para avisos en vivo. */
+  get senalesActuales(): Partial<Record<NombreSenal, number>> {
+    return this.ultimas;
+  }
+
   procesar(mundo: Punto[] | undefined, vis: Punto[] | undefined, tMs: number): EstadoContador {
     const senales = calcularSenales(mundo, vis);
+    this.ultimas = senales;
     let caminando = false;
     if (this.activo && this.revisarTraslacion(vis, tMs)) {
       caminando = true;

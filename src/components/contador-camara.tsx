@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ContadorUniversal, type EstadoContador } from "@/lib/pose/contador";
 import { evaluarEncuadre, type Encuadre } from "@/lib/pose/encuadre";
-import { consejoEnVivo, informeDeSerie, perfilDeEjercicio, resumenNumerico, type InformeSerie, type RepTecnica } from "@/lib/pose/tecnica";
+import { consejoEnVivo, informeDeSerie, perfilDeEjercicio, recomendacionDeSerie, resumenNumerico, type InformeSerie, type RepTecnica } from "@/lib/pose/tecnica";
 import { PUNTO, type Punto } from "@/lib/pose/geometria";
 import { delegadoDe, obtenerLandmarker, type Landmarker, type ModeloPose } from "@/lib/pose/landmarker-cache";
 import { guardarSesionPose } from "@/app/entrenamiento/actions";
@@ -68,19 +68,22 @@ function crearReconocedor(): Reconocedor | null {
   return Ctor ? new Ctor() : null;
 }
 
-function dibujar(ctx: CanvasRenderingContext2D, ancho: number, alto: number, puntos: Punto[] | undefined, color: string) {
+// `rojos`: posiciones de ESQUELETO que se pintan en rojo (la parte del cuerpo que se está haciendo mal).
+function dibujar(ctx: CanvasRenderingContext2D, ancho: number, alto: number, puntos: Punto[] | undefined, color: string, rojos?: Set<number>) {
   ctx.clearRect(0, 0, ancho, alto);
   if (!puntos) return;
   ctx.lineCap = "round";
   ctx.lineWidth = Math.max(4, ancho / 120);
   ctx.strokeStyle = color;
-  for (const [a, b] of ESQUELETO) {
-    if ((puntos[a]?.visibility ?? 0) < 0.4 || (puntos[b]?.visibility ?? 0) < 0.4) continue;
+  ESQUELETO.forEach(([a, b], k) => {
+    if ((puntos[a]?.visibility ?? 0) < 0.4 || (puntos[b]?.visibility ?? 0) < 0.4) return;
+    ctx.strokeStyle = rojos?.has(k) ? "rgba(239,68,68,0.95)" : color;
+    ctx.lineWidth = rojos?.has(k) ? Math.max(6, ancho / 80) : Math.max(4, ancho / 120);
     ctx.beginPath();
     ctx.moveTo(puntos[a].x * ancho, puntos[a].y * alto);
     ctx.lineTo(puntos[b].x * ancho, puntos[b].y * alto);
     ctx.stroke();
-  }
+  });
 }
 
 const claveAuto = (id: number) => `kraken_cam_auto_${id}`;
@@ -97,6 +100,8 @@ export function ContadorCamara({
   exerciseId,
   modalidad,
   avanzado,
+  objetivo,
+  serieAnterior,
   onUsar,
   onCerrar,
 }: {
@@ -105,6 +110,9 @@ export function ContadorCamara({
   modalidad: ModalidadCarga;
   // Dictado por voz y guardado de series: solo cuentas de prototipos (el audio del dictado lo procesa el navegador).
   avanzado: boolean;
+  // Para el entrenador: rango de repeticiones del plan y la serie anterior de hoy (si hay).
+  objetivo?: { repsMin: number; repsMax: number } | null;
+  serieAnterior?: { reps: number | null; peso: number | null } | null;
   onUsar: (reps: number, extra: ResultadoCamara) => void;
   onCerrar: () => void;
 }) {
@@ -127,6 +135,9 @@ export function ContadorCamara({
   const ultimaVozEncuadreRef = useRef(0);
   const cueRef = useRef<{ texto: string; t: number } | null>(null);
   const ultimaCueRef = useRef<{ texto: string; rep: number } | null>(null);
+  const historiaRef = useRef<{ t: number; torso?: number; brazos?: number }[]>([]);
+  const rojosRef = useRef<{ set: Set<number>; hasta: number } | null>(null);
+  const ultimaVozAlertaRef = useRef(0);
   const ultimaActividadRef = useRef(0);
   // Diagnóstico del intento (solo números): se guarda aunque no haya contado nada, para entender por qué falló.
   const diagRef = useRef<{ inicio: number; frames: Record<string, number>; armadoEnS: number | null; manual: boolean; resolucion: string; delegado: string; modelo: string }>({ inicio: 0, frames: {}, armadoEnS: null, manual: false, resolucion: "", delegado: "", modelo: "lite" });
@@ -185,6 +196,8 @@ export function ContadorCamara({
     terminadaAvisadaRef.current = false;
     cueRef.current = null;
     ultimaCueRef.current = null;
+    historiaRef.current = [];
+    rojosRef.current = null;
     setUltimaRep(null);
     setInforme(null);
     ultimaActividadRef.current = performance.now();
@@ -351,6 +364,8 @@ export function ContadorCamara({
                 const principal = inf.problemas[0];
                 resumen = `. Técnica ${inf.puntaje} de 100. ${principal ? `Lo principal: ${principal.texto}` : "Muy bien, sin errores importantes"}`;
               }
+              const rec = recomendacionDeSerie({ reps: estado.repeticiones, repsMin: objetivo?.repsMin, repsMax: objetivo?.repsMax, puntaje: inf?.puntaje ?? null, perdidaVelocidadPct: inf?.perdidaVelocidadPct ?? null, anterior: serieAnterior });
+              if (rec[0]) resumen += `. ${rec[0]}`;
             } catch {
               setInforme(null);
             }
@@ -358,7 +373,32 @@ export function ContadorCamara({
             vibrar([80, 60, 80]);
           }
 
-          dibujar(ctx, canvas.width, canvas.height, puntos, encuadre.ok ? "rgba(34,197,94,0.85)" : "rgba(250,204,21,0.85)");
+          // Corrección EN VIVO: si el torso se balancea o los codos se mueven, esa parte se marca en rojo y se avisa
+          // sin esperar a que termine la repetición.
+          if (armadoRef.current && !estado.terminada && perfil.reconocido) {
+            const sen = contadorRef.current.senalesActuales;
+            const hist = historiaRef.current;
+            hist.push({ t: ahora, torso: sen.torso, brazos: sen.brazos });
+            while (hist.length && ahora - hist[0].t > 1500) hist.shift();
+            const rango = (k: "torso" | "brazos") => {
+              const v = hist.map((h) => h[k]).filter((x): x is number => x !== undefined);
+              return v.length >= 8 ? Math.max(...v) - Math.min(...v) : 0;
+            };
+            const alertas: { partes: number[]; texto: string }[] = [];
+            if (perfil.torsoBalanceo && rango("torso") > perfil.torsoBalanceo.grados) alertas.push({ partes: [5, 6], texto: perfil.torsoBalanceo.falta });
+            if (perfil.torsoInclinacion && (sen.torso ?? 0) > perfil.torsoInclinacion.grados) alertas.push({ partes: [5, 6], texto: perfil.torsoInclinacion.falta });
+            if (perfil.codosFijos && rango("brazos") > perfil.codosFijos.grados) alertas.push({ partes: [1, 3], texto: perfil.codosFijos.falta });
+            if (alertas.length) {
+              rojosRef.current = { set: new Set(alertas.flatMap((a) => a.partes)), hasta: ahora + 1200 };
+              cueRef.current = { texto: alertas[0].texto, t: ahora };
+              if (ahora - ultimaVozAlertaRef.current > 6000) {
+                ultimaVozAlertaRef.current = ahora;
+                decir(alertas[0].texto);
+              }
+            }
+          }
+          const rojos = rojosRef.current && rojosRef.current.hasta > ahora ? rojosRef.current.set : undefined;
+          dibujar(ctx, canvas.width, canvas.height, puntos, encuadre.ok ? "rgba(34,197,94,0.85)" : "rgba(250,204,21,0.85)", rojos);
           if (ahora - ultimoHud > 100) {
             ultimoHud = ahora;
             const cueVigente = cueRef.current && ahora - cueRef.current.t < MS_CUE_VISIBLE ? cueRef.current.texto : null;
@@ -373,7 +413,7 @@ export function ContadorCamara({
         setUi("error");
       }
     },
-    [detener, decir, reiniciarConteo, nombre]
+    [detener, decir, reiniciarConteo, nombre, perfil, objetivo, serieAnterior]
   );
 
   useEffect(() => {
@@ -640,6 +680,18 @@ export function ContadorCamara({
                 ) : (
                   <p className="mt-3 text-gray-300">No alcanzó para evaluar la técnica (se vieron pocas repeticiones o el cuerpo quedó tapado). Probá con el teléfono más lejos y de costado.</p>
                 )}
+                {(() => {
+                  const rec = recomendacionDeSerie({ reps, repsMin: objetivo?.repsMin, repsMax: objetivo?.repsMax, puntaje: informe?.puntaje ?? null, perdidaVelocidadPct: informe?.perdidaVelocidadPct ?? null, anterior: serieAnterior });
+                  return rec.length > 0 ? (
+                    <div className="mt-3 rounded-lg border border-emerald-500/40 bg-emerald-500/10 p-3">
+                      <p className="font-semibold text-emerald-300">Qué hacer ahora</p>
+                      {rec.map((t) => (
+                        <p key={t} className="mt-1 text-gray-200">{t}</p>
+                      ))}
+                    </div>
+                  ) : null;
+                })()}
+                {informe?.avisoCamara && <p className="mt-3 text-[11px] text-yellow-300">{informe.avisoCamara}</p>}
                 {cal.rirEstimado !== null && <p className="mt-3 text-gray-300">RIR estimado (prueba): {cal.rirEstimado}</p>}
                 {cal.rangoIncompleto && <p className="text-yellow-300">Las últimas repeticiones recorrieron {Math.round(cal.caidaRango * 100)} % menos.</p>}
                 <p className="mt-3 text-[10px] text-gray-500">Orientativo: la cámara mide desde un solo ángulo y no reemplaza a un entrenador presencial.</p>

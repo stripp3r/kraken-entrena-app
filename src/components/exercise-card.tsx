@@ -16,6 +16,7 @@ import {
 import { aNumero, limpiarDecimal } from "@/lib/numero";
 import { textoSerie, type ModalidadCarga } from "@/lib/carga";
 import { ContadorCamara, type ResultadoCamara } from "./contador-camara";
+import { parsearSeriesReps } from "@/lib/parsear-series-reps";
 import { leerPreferencia } from "@/lib/voz";
 
 type WorkoutLog = {
@@ -354,6 +355,11 @@ export function ExerciseCard({
           exerciseId={exercise.id}
           modalidad={modalidad}
           avanzado={avanzado}
+          objetivo={exercise.series_reps ? (({ repsMin, repsMax }) => ({ repsMin, repsMax }))(parsearSeriesReps(exercise.series_reps)) : null}
+          serieAnterior={(() => {
+            const u = [...logsDeHoy].reverse().find((l) => l.tipo_serie !== "drop" && l.reps);
+            return u ? { reps: u.reps, peso: u.peso } : null;
+          })()}
           onCerrar={() => setCamaraAbierta(false)}
           onUsar={(n, extra: ResultadoCamara) => {
             setCamaraAbierta(false);
