@@ -309,6 +309,7 @@ export type InformeSerie = {
   simetriaPct: number | null; // diferencia de recorrido entre lados (0 = iguales)
   ritmoIrregular: boolean;
   avisoCamara: string | null; // la cámara no ve bien el movimiento: los ángulos no son fiables
+  confiable: boolean; // la señal del ejercicio se midió bien: solo entonces se dan correcciones y puntaje
   evaluables: number; // repeticiones en las que se pudo medir
 };
 
@@ -504,6 +505,7 @@ const SIMETRIA: Partial<Record<NombreSenal, [NombreSenal, NombreSenal]>> = {
 export function informeDeSerie(nombreEjercicio: string, series: Series, guia: GuiaDeRepeticiones): InformeSerie {
   const base = perfilDeEjercicio(nombreEjercicio);
   const unilateral = esUnilateral(nombreEjercicio);
+  const perfilEsperado = base;
   const { perfil, reps, coincide, absolutos } = analizarRepeticiones(base, series, guia, { unilateral });
   const evaluables = reps.filter((r) => r.amplitud !== null).length;
 
@@ -581,10 +583,20 @@ export function informeDeSerie(nombreEjercicio: string, series: Series, guia: Gu
     if (perdidaVelocidadPct !== null && perdidaVelocidadPct < 15) aciertos.push("Velocidad estable en toda la serie");
   }
 
+  // Si el ejercicio tiene reglas propias pero la cámara no vio moverse la señal que las mide (ej.: curl visto de frente,
+  // donde el codo casi no cambia de ángulo), NO se inventan correcciones: se pide un mejor encuadre.
+  const confiable = !perfilEsperado.reconocido || (coincide && evaluables >= 3);
   const nota = puntaje ?? 0;
+  if (!confiable) {
+    return {
+      perfil: base, reps, puntaje: null, etiqueta: "No se pudo evaluar la técnica", color: "amarillo", problemas: [], aciertos: [], perdidaVelocidadPct: null,
+      simetriaPct: null, ritmoIrregular: false, evaluables, confiable: false,
+      avisoCamara: `No pude medir bien este ejercicio desde ese ángulo, así que no te marco errores (sería inventar). ${base.colocacion}`,
+    };
+  }
   return {
     perfil, reps, puntaje, etiqueta: puntaje === null ? "No se pudo evaluar" : etiquetaDePuntaje(nota),
-    color: colorDePuntaje(nota), problemas: lista, aciertos, perdidaVelocidadPct, simetriaPct, ritmoIrregular, evaluables,
+    color: colorDePuntaje(nota), problemas: lista, aciertos, perdidaVelocidadPct, simetriaPct, ritmoIrregular, evaluables, confiable: true,
     avisoCamara: base.reconocido && !base.soloRelativo && !absolutos ? "No pude ver bien el recorrido del movimiento, así que no juzgué la amplitud. Probá con el teléfono de costado y más lejos, con el cuerpo entero en cuadro." : null,
   };
 }

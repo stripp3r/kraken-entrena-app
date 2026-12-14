@@ -131,8 +131,11 @@ export function calcularSenales(mundo: Punto[] | undefined, vis: Punto[] | undef
     }
   }
   // Inclinación del tronco respecto de la vertical (0 = erguido). Sirve para detectar balanceo o arqueo.
-  const tIzq = anguloVertical(mundo, vis, P.caderaIzq, P.hombroIzq);
-  const tDer = anguloVertical(mundo, vis, P.caderaDer, P.hombroDer);
+  // Solo si hombro y cadera se ven CLARO (visibilidad >= 0,6): con la cadera fuera de cuadro el modelo la inventa y el
+  // torso "se balancea" sin que la persona se mueva (falsas correcciones).
+  const claro = (i: number) => (vis?.[i]?.visibility ?? 1) >= 0.6;
+  const tIzq = claro(P.hombroIzq) && claro(P.caderaIzq) ? anguloVertical(mundo, vis, P.caderaIzq, P.hombroIzq) : null;
+  const tDer = claro(P.hombroDer) && claro(P.caderaDer) ? anguloVertical(mundo, vis, P.caderaDer, P.hombroDer) : null;
   const troncos = [tIzq, tDer].filter((n): n is number => n !== null).map((n) => 180 - n);
   if (troncos.length) s.torso = troncos.reduce((a, b) => a + b, 0) / troncos.length;
 

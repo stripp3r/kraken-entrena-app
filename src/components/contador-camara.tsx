@@ -138,6 +138,7 @@ export function ContadorCamara({
   const historiaRef = useRef<{ t: number; torso?: number; brazos?: number }[]>([]);
   const rojosRef = useRef<{ set: Set<number>; hasta: number } | null>(null);
   const ultimaVozAlertaRef = useRef(0);
+  const medicionOkRef = useRef(false); // la señal del ejercicio se mide bien: recién ahí hay correcciones en vivo
   const ultimaActividadRef = useRef(0);
   // Diagnóstico del intento (solo números): se guarda aunque no haya contado nada, para entender por qué falló.
   const diagRef = useRef<{ inicio: number; frames: Record<string, number>; armadoEnS: number | null; manual: boolean; resolucion: string; delegado: string; modelo: string }>({ inicio: 0, frames: {}, armadoEnS: null, manual: false, resolucion: "", delegado: "", modelo: "lite" });
@@ -158,6 +159,7 @@ export function ContadorCamara({
   const [avisoVoz, setAvisoVoz] = useState<string | null>(null);
   const [ultimaRep, setUltimaRep] = useState<RepTecnica | null>(null);
   const [informe, setInforme] = useState<InformeSerie | null>(null);
+  const [sinMedicion, setSinMedicion] = useState(false); // la cámara no mide bien este ejercicio desde este ángulo
   const perfil = useMemo(() => perfilDeEjercicio(nombre), [nombre]);
 
   useEffect(() => {
@@ -198,6 +200,8 @@ export function ContadorCamara({
     ultimaCueRef.current = null;
     historiaRef.current = [];
     rojosRef.current = null;
+    medicionOkRef.current = false;
+    setSinMedicion(false);
     setUltimaRep(null);
     setInforme(null);
     ultimaActividadRef.current = performance.now();
@@ -337,8 +341,10 @@ export function ContadorCamara({
               const guia = contadorRef.current.guiaDeRepeticiones();
               const inf = guia ? informeDeSerie(nombre, contadorRef.current.exportarTraza(), guia) : null;
               const rep = inf?.reps[inf.reps.length - 1] ?? null;
-              setUltimaRep(rep);
-              cue = consejoEnVivo(rep ?? undefined);
+              medicionOkRef.current = Boolean(inf?.confiable) && Boolean(inf?.perfil.reconocido);
+              setSinMedicion(Boolean(inf && !inf.confiable && estado.repeticiones >= 3));
+              setUltimaRep(inf?.confiable ? rep : null);
+              cue = inf?.confiable ? consejoEnVivo(rep ?? undefined) : null;
               if (cue) cueRef.current = { texto: cue, t: ahora };
               // Para no cansar: se repite el mismo consejo en voz recién pasadas 3 repeticiones.
               const previa = ultimaCueRef.current;
@@ -375,7 +381,7 @@ export function ContadorCamara({
 
           // Corrección EN VIVO: si el torso se balancea o los codos se mueven, esa parte se marca en rojo y se avisa
           // sin esperar a que termine la repetición.
-          if (armadoRef.current && !estado.terminada && perfil.reconocido) {
+          if (armadoRef.current && !estado.terminada && perfil.reconocido && (medicionOkRef.current || perfil.alineacion || perfil.torsoInclinacion)) {
             const sen = contadorRef.current.senalesActuales;
             const hist = historiaRef.current;
             hist.push({ t: ahora, torso: sen.torso, brazos: sen.brazos });
@@ -625,7 +631,9 @@ export function ContadorCamara({
                           : enc && !enc.ok
                             ? enc.mensaje
                             : estado?.repeticiones
-                              ? "Vas bien. Seguí así."
+                              ? sinMedicion && perfil.reconocido
+                                ? "Para corregirte la técnica necesito verte de costado y con más cuerpo en cuadro."
+                                : "Vas bien. Seguí así."
                               : "Listo. Empezá cuando quieras."}
                 </p>
               </div>
@@ -682,7 +690,7 @@ export function ContadorCamara({
                     )}
                   </>
                 ) : (
-                  <p className="mt-3 text-gray-300">No alcanzó para evaluar la técnica (se vieron pocas repeticiones o el cuerpo quedó tapado). Probá con el teléfono más lejos y de costado.</p>
+                  <p className="mt-3 text-gray-300">{informe?.avisoCamara ?? "No alcanzó para evaluar la técnica (se vieron pocas repeticiones o el cuerpo quedó tapado). Probá con el teléfono más lejos y de costado."}</p>
                 )}
                 {(() => {
                   const rec = recomendacionDeSerie({ reps, repsMin: objetivo?.repsMin, repsMax: objetivo?.repsMax, puntaje: informe?.puntaje ?? null, perdidaVelocidadPct: informe?.perdidaVelocidadPct ?? null, anterior: serieAnterior });
