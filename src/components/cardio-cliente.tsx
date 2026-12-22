@@ -6,6 +6,7 @@ import { ACTIVIDADES_CARDIO, labelActividad } from "@/lib/cardio";
 import { registrarCardio, borrarCardio } from "@/app/entrenamiento/cardio/actions";
 import { SelectNativo } from "@/components/select-nativo";
 import { aNumero, limpiarDecimal } from "@/lib/numero";
+import { conConexion } from "@/lib/accion-segura";
 
 type Sesion = {
   id: number;
@@ -39,12 +40,12 @@ export function CardioCliente({
   async function guardar() {
     setGuardando(true);
     setError(null);
-    const resultado = await registrarCardio({
+    const resultado = await conConexion(() => registrarCardio({
       fecha,
       actividad,
       duracionMin: minutosNum,
       distanciaKm: km.trim() === "" ? null : aNumero(km),
-    });
+    }));
     setGuardando(false);
     if (resultado.error) {
       setError(resultado.error);
@@ -56,7 +57,11 @@ export function CardioCliente({
   }
 
   async function borrar(id: number) {
-    await borrarCardio(id);
+    const resultado = await conConexion(() => borrarCardio(id));
+    if (resultado && "error" in resultado && resultado.error) {
+      setError(resultado.error);
+      return;
+    }
     router.refresh();
   }
 

@@ -1,9 +1,10 @@
 "use client";
 
-import { useTransition } from "react";
+import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { aceptarDisclaimerAlimentacion } from "@/app/alimentacion/actions";
+import { conConexion } from "@/lib/accion-segura";
 
 // Se monta AL LADO del contenido real de la página (que ya está renderizado
 // detrás), no en vez de él -- es un pop-up que tapa la pantalla hasta que
@@ -21,11 +22,14 @@ export function DisclaimerGate({
 }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
+  const [error, setError] = useState<string | null>(null);
 
   function aceptar() {
     startTransition(async () => {
-      await aceptarDisclaimerAlimentacion(campo);
-      router.refresh();
+      setError(null);
+      const r = await conConexion(() => aceptarDisclaimerAlimentacion(campo));
+      if (r && "error" in r && r.error) setError(String(r.error));
+      else router.refresh();
     });
   }
 
@@ -36,6 +40,7 @@ export function DisclaimerGate({
           {titulo}
         </h2>
         <p className="mt-4 whitespace-pre-line text-sm leading-relaxed text-gray-300">{texto}</p>
+        {error && <p className="mt-3 text-center text-sm text-red-400">{error}</p>}
         <button
           type="button"
           disabled={pending}

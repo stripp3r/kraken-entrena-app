@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { obtenerLinkDescargaGuia } from "@/app/alimentacion/actions";
+import { conConexion } from "@/lib/accion-segura";
 
 export function DescargarGuiaBoton() {
   const [cargando, setCargando] = useState(false);
@@ -11,15 +12,16 @@ export function DescargarGuiaBoton() {
     setCargando(true);
     setError(null);
 
-    const resultado = await obtenerLinkDescargaGuia();
+    const resultado = await conConexion(() => obtenerLinkDescargaGuia());
     setCargando(false);
 
-    if (resultado.error || !resultado.url) {
+    const url = "url" in resultado ? resultado.url : undefined;
+    if (resultado.error || !url) {
       setError(resultado.error ?? "No se pudo generar el link");
       return;
     }
 
-    window.open(resultado.url, "_blank", "noopener,noreferrer");
+    window.open(url, "_blank", "noopener,noreferrer");
   }
 
   return (

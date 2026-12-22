@@ -13,6 +13,8 @@ import { leerSesionActiva, guardarSesionActiva, borrarSesionActiva } from "@/lib
 import type { ModalidadCarga } from "@/lib/carga";
 import { liberarLandmarker, precargarLandmarker } from "@/lib/pose/landmarker-cache";
 import { agruparBloques, transicionBloque, type InfoBloque } from "@/lib/bloques";
+import { conConexion } from "@/lib/accion-segura";
+import { usePantallaEncendida } from "@/lib/pantalla-encendida";
 
 const OBJETIVO_SERIES_DEFAULT = 3;
 
@@ -118,6 +120,7 @@ export function EntrenamientoDiaCliente({
   const [finalizando, setFinalizando] = useState(false);
   const [mostrarConfirmacion, setMostrarConfirmacion] = useState(false);
   const [errorFinalizar, setErrorFinalizar] = useState<string | null>(null);
+  usePantallaEncendida(sesionActiva);
 
   const activo = exercises.find((e) => e.id === activoId);
   // El lado a registrar sale de lo ya registrado hoy, no de un estado propio
@@ -186,7 +189,7 @@ export function EntrenamientoDiaCliente({
   async function confirmarFinalizar() {
     setMostrarConfirmacion(false);
     setFinalizando(true);
-    const result = await finalizarEntrenamientoDia(dia, routineId);
+    const result = await conConexion(() => finalizarEntrenamientoDia(dia, routineId));
     setFinalizando(false);
 
     if (result.error) {

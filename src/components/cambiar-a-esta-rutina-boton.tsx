@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { cambiarRutinaActiva } from "@/app/entrenamiento/actions";
+import { conConexion } from "@/lib/accion-segura";
 
 export function CambiarAEstaRutinaBoton({
   routineId,
@@ -29,7 +30,7 @@ export function CambiarAEstaRutinaBoton({
   async function confirmar() {
     setGuardando(true);
     setError(null);
-    const result = await cambiarRutinaActiva(routineId);
+    const result = await conConexion(() => cambiarRutinaActiva(routineId));
     setGuardando(false);
 
     if (result.error) {

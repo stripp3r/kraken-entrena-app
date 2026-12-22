@@ -4,6 +4,7 @@ import { InstalarApp } from "@/components/instalar-app";
 import { BotonesSociales } from "@/components/botones-sociales";
 import { LinksLegales } from "@/components/links-legales";
 import { login } from "./actions";
+import { LimpiarCache } from "@/components/limpiar-cache";
 
 export default async function LoginPage({
   searchParams,
@@ -15,6 +16,7 @@ export default async function LoginPage({
   return (
     <main className="flex flex-1 flex-col items-center justify-center px-6">
       <div className="w-full max-w-sm">
+        <LimpiarCache />
         <h1 className="mb-8 text-center font-[family-name:var(--font-display)] text-4xl tracking-wide text-white">
           KRAKEN ENTRENA
         </h1>

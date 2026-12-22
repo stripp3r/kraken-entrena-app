@@ -6,6 +6,7 @@ import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { rutaSiguienteSegura } from "@/lib/next-redirect";
 import { registrarAceptacion } from "@/lib/aceptacion-legal";
+import { errorDeAuth } from "@/lib/errores-auth";
 
 const PROVEEDORES_SOCIALES = ["google", "facebook"] as const;
 
@@ -58,7 +59,7 @@ export async function login(formData: FormData) {
 
   if (error) {
     const sufijoNext = next ? `&next=${encodeURIComponent(next)}` : "";
-    redirect(`/login?error=${encodeURIComponent(error.message)}${sufijoNext}`);
+    redirect(`/login?error=${encodeURIComponent(errorDeAuth(error.message))}${sufijoNext}`);
   }
 
   revalidatePath("/", "layout");
@@ -87,7 +88,7 @@ export async function signup(formData: FormData) {
 
   if (error) {
     const sufijoNext = next ? `&next=${encodeURIComponent(next)}` : "";
-    redirect(`/registro?error=${encodeURIComponent(error.message)}${sufijoNext}`);
+    redirect(`/registro?error=${encodeURIComponent(errorDeAuth(error.message))}${sufijoNext}`);
   }
 
   // Guarda la aceptación (versión, fecha, user agent, IP). Si falla no se

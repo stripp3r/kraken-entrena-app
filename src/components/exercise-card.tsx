@@ -18,6 +18,7 @@ import { textoSerie, type ModalidadCarga } from "@/lib/carga";
 import { ContadorCamara, type ResultadoCamara } from "./contador-camara";
 import { parsearSeriesReps } from "@/lib/parsear-series-reps";
 import { leerPreferencia } from "@/lib/voz";
+import { conConexion } from "@/lib/accion-segura";
 
 type WorkoutLog = {
   id: number;
@@ -195,7 +196,7 @@ export function ExerciseCard({
 
     const tipo: TipoSerie = pendiente ? "drop" : conDropset && modo === "dropset" ? "dropset" : "normal";
 
-    const result = await registrarSets(
+    const result = await conConexion(() => registrarSets(
       exercise.id,
       [
         {
@@ -211,7 +212,7 @@ export function ExerciseCard({
         },
       ],
       dia
-    );
+    ));
     setSaving(false);
 
     if (result.error) {
@@ -246,13 +247,13 @@ export function ExerciseCard({
     setSaving(true);
     setError(null);
 
-    const result = await editarSet(logId, {
+    const result = await conConexion(() => editarSet(logId, {
       peso: modalidad === "con_peso" && editRow.peso ? aNumero(editRow.peso) : null,
       reps: editRow.reps ? Number(editRow.reps) : null,
       rir: editRow.rir ? Number(editRow.rir) : null,
       ...(modalidad === "peso_corporal" ? { lastre: editRow.lastre ? aNumero(editRow.lastre) : null } : {}),
       ...(modalidad === "tiempo" ? { segundos: editRow.segundos ? Number(editRow.segundos) : null } : {}),
-    });
+    }));
 
     setSaving(false);
 
@@ -268,7 +269,7 @@ export function ExerciseCard({
   async function eliminar(logId: number) {
     setSaving(true);
     setError(null);
-    const result = await borrarSet(logId);
+    const result = await conConexion(() => borrarSet(logId));
     setSaving(false);
 
     if (result.error) {

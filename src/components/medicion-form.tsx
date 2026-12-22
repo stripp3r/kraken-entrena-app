@@ -10,6 +10,7 @@ import {
 } from "@/app/medidas/actions";
 import { hoyISO } from "@/lib/fecha";
 import { aNumero, limpiarDecimal } from "@/lib/numero";
+import { conConexion } from "@/lib/accion-segura";
 
 type Medicion = MedicionInput & { id: number };
 
@@ -60,7 +61,7 @@ export function MedicionForm({ historial }: { historial: Medicion[] }) {
   async function guardar() {
     setSaving(true);
     setError(null);
-    const result = await guardarMedicion(aMedicionInput(form));
+    const result = await conConexion(() => guardarMedicion(aMedicionInput(form)));
     setSaving(false);
 
     if (result.error) {
@@ -75,7 +76,7 @@ export function MedicionForm({ historial }: { historial: Medicion[] }) {
   async function guardarEdicion(id: number) {
     setSaving(true);
     setError(null);
-    const result = await editarMedicion(id, aMedicionInput(editForm));
+    const result = await conConexion(() => editarMedicion(id, aMedicionInput(editForm)));
     setSaving(false);
 
     if (result.error) {
@@ -90,7 +91,7 @@ export function MedicionForm({ historial }: { historial: Medicion[] }) {
   async function eliminar(id: number) {
     setSaving(true);
     setError(null);
-    const result = await borrarMedicion(id);
+    const result = await conConexion(() => borrarMedicion(id));
     setSaving(false);
 
     if (result.error) {

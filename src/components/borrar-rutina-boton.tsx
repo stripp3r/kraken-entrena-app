@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { borrarRutinaCreada } from "@/app/entrenamiento/rutinas/actions";
+import { conConexion } from "@/lib/accion-segura";
 
 export function BorrarRutinaBoton({ routineId }: { routineId: number }) {
   const router = useRouter();
@@ -13,7 +14,7 @@ export function BorrarRutinaBoton({ routineId }: { routineId: number }) {
   async function confirmar() {
     setBorrando(true);
     setError(null);
-    const result = await borrarRutinaCreada(routineId);
+    const result = await conConexion(() => borrarRutinaCreada(routineId));
     setBorrando(false);
 
     if (result.error) {

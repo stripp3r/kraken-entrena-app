@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { subirFotoProgreso } from "@/app/evolucion/actions";
 import { hoyISO } from "@/lib/fecha";
+import { conConexion } from "@/lib/accion-segura";
 
 type Tipo = "frontal" | "lateral" | "trasera";
 
@@ -55,7 +56,7 @@ export function EvolucionUploader() {
     formData.set("tipo", tipo);
     formData.set("file", file);
 
-    const result = await subirFotoProgreso(formData);
+    const result = await conConexion(() => subirFotoProgreso(formData));
     setSubiendo(null);
 
     if (result.error) {

@@ -8,6 +8,7 @@ import {
   registrarSolicitud,
   type TipoSolicitud,
 } from "@/lib/solicitudes";
+import { hoyISO } from "@/lib/fecha";
 
 // Lógica del endpoint PÚBLICO de arrepentimiento y baja (adenda legal B),
 // llamado desde el formulario del sitio fit.krakenbrand.com sin login.
@@ -151,7 +152,7 @@ export async function procesarSolicitudPublica(entrada: EntradaSolicitudPublica,
     await admin.from("solicitudes_baja_arrepentimiento").update({ constancia_enviada_at: new Date().toISOString() }).eq("codigo", reg.codigo);
   }
 
-  const dentroDePlazo = compra?.plazo_comercial_vence ? compra.plazo_comercial_vence >= new Date().toISOString().slice(0, 10) : null;
+  const dentroDePlazo = compra?.plazo_comercial_vence ? compra.plazo_comercial_vence >= hoyISO() : null;
   await avisarCoach({
     tipo: `solicitud_${tipo}`,
     ref: reg.codigo,

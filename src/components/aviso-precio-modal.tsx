@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation";
 import { confirmarAvisoPrecio, rechazarNuevoPrecio } from "@/app/avisos-precio/actions";
 import { URL_BAJA } from "@/lib/legal";
 import type { AvisoPrecio } from "@/lib/aviso-precio";
+import { conConexion } from "@/lib/accion-segura";
 
 // Pantallas donde no corresponde interrumpir (todavía no hay sesión útil o
 // está en medio de aceptar los Términos).
@@ -33,7 +34,7 @@ export function AvisoPrecioModal({ aviso }: { aviso: AvisoPrecio }) {
   function confirmar() {
     setError(null);
     iniciar(async () => {
-      const r = await confirmarAvisoPrecio(aviso.id);
+      const r = await conConexion(() => confirmarAvisoPrecio(aviso.id));
       if (r.error) setError(r.error);
       else setConfirmado(true);
     });
@@ -42,7 +43,7 @@ export function AvisoPrecioModal({ aviso }: { aviso: AvisoPrecio }) {
   function rechazar() {
     setError(null);
     iniciar(async () => {
-      const r = await rechazarNuevoPrecio(aviso.id);
+      const r = await conConexion(() => rechazarNuevoPrecio(aviso.id));
       if ("error" in r && r.error) setError(r.error);
       else setConfirmado(true);
     });

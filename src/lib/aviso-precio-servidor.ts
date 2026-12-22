@@ -3,6 +3,7 @@ import { avisarCoach, enviarEmail } from "@/lib/email";
 import { precioNoAceptadoBaja } from "@/lib/emails-plantillas";
 import { cancelarSuscripcion } from "@/lib/solicitudes";
 import { slugsDeSuscripcion } from "@/lib/aviso-precio";
+import { fechaISO } from "@/lib/fecha";
 
 // Cambio de precio de una suscripción (adenda legal, regla 5).
 //
@@ -93,7 +94,8 @@ export async function rechazarAvisoPrecio(userId: string, avisoId: number) {
 // alcanzaría. Pensado para correr una vez por día (cron o llamada manual).
 export async function procesarAvisosVencidos({ ejecutar = false, diasAntes = 1 }: { ejecutar?: boolean; diasAntes?: number } = {}) {
   const admin = createAdminClient();
-  const limite = new Date(Date.now() + diasAntes * 86400000).toISOString().slice(0, 10);
+  // En hora argentina: con la fecha UTC, de 21 a 24 h se adelantaba un día.
+  const limite = fechaISO(new Date(Date.now() + diasAntes * 86400000));
 
   const { data: avisos } = await admin
     .from("avisos_precio")

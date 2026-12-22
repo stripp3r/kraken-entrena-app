@@ -34,6 +34,7 @@ import {
 } from "@/lib/borrador-rutina";
 import { LIMITES_RUTINA, validarRutina } from "@/lib/validar-rutina";
 import { FILTRO_TODOS, filtrarCatalogo } from "@/lib/buscar-ejercicios";
+import { conConexion } from "@/lib/accion-segura";
 
 const diaVacio = (): DiaWizard => ({ gruposMusculares: [], ejercicios: [] });
 
@@ -263,9 +264,11 @@ export function CrearRutinaCliente({
     }
 
     setGuardando(true);
-    const resultado = rutinaExistente
-      ? await actualizarRutinaCreada(rutinaExistente.id, validada.nombre, diasParaGuardar, activar)
-      : await guardarRutinaCreada(validada.nombre, diasParaGuardar, activar);
+    const resultado = await conConexion(async () =>
+      rutinaExistente
+        ? await actualizarRutinaCreada(rutinaExistente.id, validada.nombre, diasParaGuardar, activar)
+        : await guardarRutinaCreada(validada.nombre, diasParaGuardar, activar)
+    );
     setGuardando(false);
 
     if ("error" in resultado) {

@@ -6,6 +6,7 @@ import Link from "next/link";
 import { consentirDatosDeSalud } from "@/app/consentimiento-salud/actions";
 import { TEXTO_CASILLA_SALUD, TEXTO_CONSENTIMIENTO_SALUD, TITULO_CONSENTIMIENTO_SALUD } from "@/lib/consentimiento-salud";
 import { URL_ELIMINAR_DATOS, URL_PRIVACIDAD } from "@/lib/legal";
+import { conConexion } from "@/lib/accion-segura";
 
 // Pop-up que tapa la pantalla hasta que se da el consentimiento específico de
 // datos de salud. "Ahora no" vuelve atrás: nada de salud se carga sin esto.
@@ -18,7 +19,7 @@ export function ConsentimientoSaludGate({ volverA }: { volverA: string }) {
   function consentir() {
     setError(null);
     iniciar(async () => {
-      const r = await consentirDatosDeSalud();
+      const r = await conConexion(() => consentirDatosDeSalud());
       if ("error" in r && r.error) setError(r.error);
       else router.refresh();
     });
