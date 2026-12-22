@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState, useRef } from "react";
 import { borrarSet, editarSet } from "@/app/entrenamiento/actions";
 import { DescansoTimer } from "./descanso-timer";
-import type { Lado } from "@/lib/descanso";
+import type { Lado, TipoEsfuerzo } from "@/lib/descanso";
 import { prepararAlertas } from "@/lib/sonido";
 import {
   estadoDropset,
@@ -23,6 +23,8 @@ import { creadoEnDeIdLocal, editarEnCola, encolar, leerCola, quitarDeLaCola, seP
 import { BotonBorrar } from "./boton-borrar";
 import { ImagenEjercicio } from "./imagen-ejercicio";
 import { marcaDe, recordDe, type Marca } from "@/lib/records";
+import { NotaEjercicio } from "./nota-ejercicio";
+import { calentamientoDe } from "@/lib/calentamiento";
 import type { SesionAnterior } from "./entrenamiento-dia-cliente";
 
 type WorkoutLog = {
@@ -64,6 +66,9 @@ type Exercise = {
   anteriores?: SesionAnterior | null;
   marcas?: Marca[]; // mejores marcas de días anteriores, para avisar récords
   modalidad?: ModalidadCarga;
+  tipoEsfuerzo?: TipoEsfuerzo;
+  nota?: string;
+  reemplazaA?: string | null;
 };
 
 export type SesionActiva = {
@@ -113,6 +118,7 @@ export function ExerciseCard({
   activo = false,
   compacto = false,
   onSeleccionar,
+  onCambiarEjercicio,
   sesion,
   camara = false,
   avanzado = false,
@@ -124,6 +130,7 @@ export function ExerciseCard({
   activo?: boolean;
   compacto?: boolean;
   onSeleccionar?: () => void;
+  onCambiarEjercicio?: () => void; // pasar a la alternativa (o volver), anotando las series ahí
   sesion?: SesionActiva;
   // Prototipo: botón para contar repeticiones con la cámara (solo cuentas de prototipos).
   camara?: boolean;
@@ -139,6 +146,7 @@ export function ExerciseCard({
   const [editRow, setEditRow] = useState(emptyRow);
   const [mostrarComoHacerlo, setMostrarComoHacerlo] = useState(false);
   const [mostrarAlternativa, setMostrarAlternativa] = useState(false);
+  const [verCalentamiento, setVerCalentamiento] = useState(false);
   const [modoElegido, setModoElegido] = useState<"normal" | "dropset" | null>(null);
   // El drop set cerrado a mano se recuerda por momento y no por id: el id cambia cuando la serie llega a la base.
   const [cerradoMs, setCerradoMs] = useState<number | null>(null);
@@ -208,6 +216,11 @@ export function ExerciseCard({
     setSetActivo((r) => (vacio(r) ? { ...r, peso: String(pesoInicial).replace(".", ",") } : r));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activo, logsDeHoy.length]);
+
+  const calentamiento =
+    modalidad === "con_peso" && logsDeHoy.length === 0 && setActivo.peso
+      ? calentamientoDe(aNumero(setActivo.peso), exercise.tipoEsfuerzo ?? "compuesto")
+      : [];
 
   const texto = (n: number | null | undefined) => (n == null ? "" : String(n).replace(".", ","));
   function repetirLaVezPasada() {
@@ -375,6 +388,16 @@ export function ExerciseCard({
           {exercise.series_reps && (
             <p className="mt-0.5 text-[11px] text-gray-500">{exercise.series_reps}</p>
           )}
+          {exercise.reemplazaA && (
+            <p className="mt-0.5 text-[11px] text-orange-300">
+              En lugar de {exercise.reemplazaA}
+              {onCambiarEjercicio && (
+                <button type="button" onClick={onCambiarEjercicio} className="ml-2 text-xs text-gray-400 underline">
+                  Volver al original
+                </button>
+              )}
+            </p>
+          )}
           {sesionEnCurso && (
             <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1">
               {exercise.como_hacerlo && (
@@ -412,6 +435,7 @@ export function ExerciseCard({
            </button>
          )}
         </div>
+        {sesionEnCurso && exercise.nota !== undefined && <NotaEjercicio exerciseId={exercise.id} nota={exercise.nota} />}
       </div>
 
       {camaraAbierta && (
@@ -512,6 +536,11 @@ export function ExerciseCard({
             <p className="whitespace-pre-line text-sm text-gray-300">
               {exercise.alternativa.como_hacerlo}
             </p>
+          )}
+          {onCambiarEjercicio && (
+            <button type="button" onClick={onCambiarEjercicio} className="mt-3 w-full rounded-md border border-orange-500/60 py-2 text-sm font-medium text-orange-300">
+              Hacer este y anotar mis series acá
+            </button>
           )}
         </div>
       )}
@@ -701,6 +730,19 @@ export function ExerciseCard({
                     >
                       Terminar drop set
                     </button>
+                  </div>
+                )}
+                {calentamiento.length > 0 && (
+                  <div className="text-xs text-gray-400">
+                    <button type="button" onClick={() => setVerCalentamiento((v) => !v)} className="underline">
+                      {verCalentamiento ? "Ocultar calentamiento" : "Calentamiento sugerido"}
+                    </button>
+                    {verCalentamiento && (
+                      <div className="mt-1.5 rounded-md border border-border bg-bg p-2">
+                        <p className="text-sm text-gray-200">{calentamiento.map((c) => `${String(c.peso).replace(".", ",")} kg × ${c.reps}`).join("  →  ")}</p>
+                        <p className="mt-1 text-[11px] text-gray-500">No las anotes: acá se cargan solo las series de trabajo.</p>
+                      </div>
+                    )}
                   </div>
                 )}
                 {espejo && !pendiente && (

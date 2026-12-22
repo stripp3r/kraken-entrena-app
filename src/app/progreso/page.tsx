@@ -33,6 +33,13 @@ export default async function ProgresoPage() {
 
         <div className="flex flex-col gap-3">
           <Link
+            href="/progreso/tu-progreso"
+            className="flex items-center gap-4 rounded-lg border border-emerald-700 bg-emerald-950/40 px-5 py-3 text-lg text-white transition-colors hover:border-emerald-500"
+          >
+            <img src="/section-icons/progreso.png" alt="" className="h-14 w-14 rounded-xl" />
+            ¿Progresé?
+          </Link>
+          <Link
             href="/progreso/medidas"
             className="flex items-center gap-4 rounded-lg border border-border bg-bg-card px-5 py-3 text-lg text-white transition-colors hover:border-border-strong"
           >

@@ -12,21 +12,21 @@ import type { FilaMedida } from "@/lib/progreso-simple";
 import type { Sexo } from "@/lib/estandares-fuerza";
 import { obtenerUsuario } from "@/lib/supabase/usuario";
 
-// PROTOTIPO: panel global de progreso ("¿progresé?", constancia, equilibrio). Solo cuentas de
-// lib/prototipos.ts. ?demo=1 muestra 16 semanas de datos de demostración.
-export default async function ProgresoPruebaPage({ searchParams }: { searchParams: Promise<{ demo?: string }> }) {
+// Panel global de progreso ("¿progresé?", constancia, equilibrio). ?demo=1 muestra 16 semanas de datos de
+// demostración, solo a las cuentas de lib/prototipos.ts.
+export default async function TuProgresoPage({ searchParams }: { searchParams: Promise<{ demo?: string }> }) {
   const { demo } = await searchParams;
   const supabase = await createClient();
   const {
     data: { user },
   } = await obtenerUsuario(supabase);
   if (!user) redirect("/login");
-  if (!esUsuarioDePrototipos(user.email)) redirect("/");
+  const verDemo = demo === "1" && esUsuarioDePrototipos(user.email);
 
   let ejercicios: EjercicioGlobal[];
   let medidas: FilaMedida[];
   let perfil: { sexo: Sexo | null; pesoCorporal: number | null };
-  if (demo === "1") {
+  if (verDemo) {
     const d = demoGlobal();
     ejercicios = d.ejercicios;
     perfil = d.perfil;
@@ -53,6 +53,7 @@ export default async function ProgresoPruebaPage({ searchParams }: { searchParam
         .eq("user_id", user.id)
         .not("exercise_definition_id", "is", null)
         .order("created_at", { ascending: true })
+        .order("id", { ascending: true })
         .range(desde, desde + 999);
       filas.push(...(data ?? []));
       if (!data || data.length < 1000) break;
@@ -76,13 +77,13 @@ export default async function ProgresoPruebaPage({ searchParams }: { searchParam
 
   return (
     <main className="flex flex-1 flex-col items-center px-6 py-10">
-      <GateSalud volverA="/" />
+      <GateSalud volverA="/progreso" />
       <div className="w-full max-w-sm">
         <div className="relative mb-2">
-          <BackLink href="/" />
+          <BackLink href="/progreso" />
           <h1 className="text-center font-[family-name:var(--font-display)] text-4xl tracking-wide text-white">TU PROGRESO</h1>
         </div>
-        <p className="mb-4 text-center text-xs text-gray-500">Prototipo de prueba{demo === "1" ? " · datos de demostración" : ""} · deslizá para ver la segunda pantalla</p>
+        <p className="mb-4 text-center text-xs text-gray-500">{verDemo ? "Datos de demostración · " : ""}Deslizá para ver la segunda pantalla</p>
         <ProgresoGlobal ejercicios={ejercicios} medidas={medidas} perfil={perfil} hoy={fechaISO(new Date())} />
       </div>
     </main>

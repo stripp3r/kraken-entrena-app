@@ -431,3 +431,10 @@ Pedido del coach (referencias: reels de @arshman y @ingenia.ai con análisis de 
 - Resumen de hoy (`lib/resumen-entreno.ts`): al finalizar y con "Ver resumen de hoy". Compara contra la última vez del MISMO día; con el entreno en curso no compara ejercicios a medias.
 - Historial de series: leerlo con `lib/historial-series.ts` (de a páginas). Supabase corta en 1000 filas y en orden ascendente se perdía lo más nuevo.
 - Imágenes de ejercicios: usar `ImagenEjercicio` / `miniaturaDe` (`components/imagen-ejercicio.tsx`), no `<img src={imagen_url}>`: el GIF completo se baja solo al tocar. `/api/miniatura` está fuera del proxy y solo sirve el depósito público `ejercicios`; si se reemplaza un GIF con el mismo nombre, la miniatura vieja puede quedar hasta un mes en el teléfono.
+
+## Coach, alternativa, nota, ¿Progresé? y calentamiento (2026-12-22)
+- `/coach` separa clientes en "Para escribirles" (7 a 60 días sin cargar), "Entrenando" y "Sin actividad" (`lib/actividad-clientes.ts`). Lee series con la clave de servicio (`actividad-clientes-servidor.ts`): usarlo SOLO después de `requireCoach()`.
+- Alternativa: en la sesión se puede pasar a ella y anotar ahí (historial, récords y "la vez pasada" propios). No se ofrece si esa alternativa ya está en el día.
+- Nota por ejercicio: tabla `notas_ejercicio` (migración 124). Si la tabla no existe, la app simplemente no muestra la opción.
+- "¿Progresé?" (`/progreso/tu-progreso`) ya es para todos; `?demo=1` solo cuentas de prototipos.
+- Calentamiento sugerido (`lib/calentamiento.ts`): orientativo, no se registra.

@@ -93,24 +93,36 @@ export default async function DiaEntrenamientoPage({
       };
     });
 
-  const exerciseIds = exercises.map((e) => e.id);
+  const idsDelDia = exercises.map((e) => e.id);
 
   const alternativaIds = [
     ...new Set(exercises.map((e) => e.alternativa_id).filter((id): id is number => id !== null)),
   ];
+  // Las series se pueden anotar también en la alternativa: se lee su historial, sus series de hoy y sus notas.
+  const exerciseIds = [...new Set([...idsDelDia, ...alternativaIds])];
 
   // Todos los períodos en los que esta rutina estuvo activa, no solo el
   // más reciente -- ver src/lib/periodos-rutina.ts.
   const ventanasRutina = await ventanasDeRutina(supabase, user.id, profile.routine_id);
 
-  const [{ data: alternativas }, { data: logsHoy }, historial] = await Promise.all([
+  const [{ data: alternativas }, { data: logsHoy }, historial, { data: notas, error: errorNotas }] = await Promise.all([
     alternativaIds.length
       ? supabase
           .from("exercise_definitions")
-          .select("id, nombre, imagen_url, como_hacerlo")
+          .select("id, nombre, video_url, video_url_fem, imagen_url, como_hacerlo, unilateral, tipo_esfuerzo, modalidad_carga")
           .in("id", alternativaIds)
       : Promise.resolve({
-          data: [] as { id: number; nombre: string; imagen_url: string | null; como_hacerlo: string | null }[],
+          data: [] as {
+            id: number;
+            nombre: string;
+            video_url: string | null;
+            video_url_fem: string | null;
+            imagen_url: string | null;
+            como_hacerlo: string | null;
+            unilateral: boolean | null;
+            tipo_esfuerzo: string | null;
+            modalidad_carga: string | null;
+          }[],
         }),
     exerciseIds.length
       ? supabase
@@ -136,6 +148,7 @@ export default async function DiaEntrenamientoPage({
           }[],
         }),
     leerHistorial(supabase, user.id, exerciseIds, hoyInicio),
+    supabase.from("notas_ejercicio").select("exercise_definition_id, nota").eq("user_id", user.id).in("exercise_definition_id", exerciseIds),
   ]);
 
   // Las bajadas de un drop set no entran a la sugerencia de peso, ni a "la vez pasada", ni a los récords.
@@ -146,13 +159,13 @@ export default async function DiaEntrenamientoPage({
     { pesoAnterior: number; repsAnterior: number; pesoSugerido: number | null }
   >();
   const anterioresPorEjercicio = new Map<number, { fecha: string; series: { peso: number | null; reps: number | null; rir: number | null; lastre: number | null; segundos: number | null }[] }>();
-  for (const ex of exercises) {
+  for (const id of exerciseIds) {
     // Todas las series de la última vez (mismo criterio de día y períodos que la sugerencia).
-    const previas = logsPrevios.filter((l) => l.exercise_definition_id === ex.id && l.dia === dia && dentroDeVentanas(l.created_at, ventanasRutina));
+    const previas = logsPrevios.filter((l) => l.exercise_definition_id === id && l.dia === dia && dentroDeVentanas(l.created_at, ventanasRutina));
     const ultima = previas[previas.length - 1];
     if (ultima) {
       const fecha = fechaISO(new Date(ultima.created_at));
-      anterioresPorEjercicio.set(ex.id, {
+      anterioresPorEjercicio.set(id, {
         fecha,
         series: previas
           .filter((l) => fechaISO(new Date(l.created_at)) === fecha)
@@ -165,13 +178,10 @@ export default async function DiaEntrenamientoPage({
     // -- el descanso previo a cada sesión es distinto según el día, así
     // que el rendimiento no es comparable (ver nota "Independencia
     // estricta por día" en CLAUDE.md).
-    const logsDelEjercicio = logsPrevios
-      .filter((l) => l.exercise_definition_id === ex.id && l.dia === dia)
-      .filter((l) => dentroDeVentanas(l.created_at, ventanasRutina))
-      .map((l) => ({ peso: l.peso, reps: l.reps, created_at: l.created_at }));
+    const logsDelEjercicio = previas.map((l) => ({ peso: l.peso, reps: l.reps, created_at: l.created_at }));
     const ultimo = ultimoTopSet(logsDelEjercicio);
     if (ultimo) {
-      sugerenciaPorEjercicio.set(ex.id, {
+      sugerenciaPorEjercicio.set(id, {
         pesoAnterior: ultimo.peso,
         repsAnterior: ultimo.reps,
         pesoSugerido: pesoSugerido(logsDelEjercicio),
@@ -180,6 +190,58 @@ export default async function DiaEntrenamientoPage({
   }
 
   const alternativaPorId = new Map((alternativas ?? []).map((a) => [a.id, a]));
+  const notaPorEjercicio = new Map((notas ?? []).map((n) => [n.exercise_definition_id as number, n.nota as string]));
+
+  // Lo que depende del historial de cada ejercicio, igual para el de la rutina y para su alternativa.
+  const historia = (id: number, modalidad: ReturnType<typeof modalidadValida>) => ({
+    sugerencia: sugerenciaPorEjercicio.get(id) ?? null,
+    anteriores: anterioresPorEjercicio.get(id) ?? null,
+    // Récords: contra todo lo hecho antes, en cualquier rutina y día.
+    marcas: frontera(logsPrevios.filter((l) => l.exercise_definition_id === id).flatMap((l) => marcaDe(modalidad, l) ?? [])),
+    // Sin la tabla de notas (migración 124) no se muestra la opción.
+    nota: errorNotas ? undefined : notaPorEjercicio.get(id) ?? "",
+  });
+
+  // Una alternativa que ya está en el día (o que ya reemplaza a otro) no se ofrece para anotar: se mezclarían las series.
+  const tomadas = new Set(idsDelDia);
+  const ejerciciosDelDia = exercises.map((ex) => {
+    const alt = ex.alternativa_id ? alternativaPorId.get(ex.alternativa_id) ?? null : null;
+    let reemplazo = null;
+    if (alt && !tomadas.has(alt.id)) {
+      tomadas.add(alt.id);
+      const modalidad = modalidadValida(alt.modalidad_carga);
+      reemplazo = {
+        id: alt.id,
+        nombre: alt.nombre,
+        imagen_url: alt.imagen_url,
+        video_url: profile.sexo === "femenino" ? alt.video_url_fem ?? alt.video_url : alt.video_url,
+        como_hacerlo: alt.como_hacerlo,
+        series_reps: ex.series_reps,
+        alternativa: null,
+        unilateral: alt.unilateral ?? false,
+        tipoEsfuerzo: (alt.tipo_esfuerzo ?? "compuesto") as "compuesto" | "aislado",
+        modalidad,
+        bloque: ex.bloque,
+        reemplazaA: ex.nombre,
+        ...historia(alt.id, modalidad),
+      };
+    }
+    return {
+      id: ex.id,
+      nombre: ex.nombre,
+      imagen_url: ex.imagen_url,
+      video_url: ex.video_url,
+      como_hacerlo: ex.como_hacerlo,
+      series_reps: ex.series_reps,
+      alternativa: alt ? { id: alt.id, nombre: alt.nombre, imagen_url: alt.imagen_url, como_hacerlo: alt.como_hacerlo } : null,
+      unilateral: ex.unilateral,
+      tipoEsfuerzo: ex.tipo_esfuerzo as "compuesto" | "aislado",
+      modalidad: ex.modalidad,
+      bloque: ex.bloque,
+      reemplazo,
+      ...historia(ex.id, ex.modalidad),
+    };
+  });
 
   return (
     <main className="flex flex-1 flex-col items-center px-6 py-12">
@@ -203,32 +265,9 @@ export default async function DiaEntrenamientoPage({
             finalizadoHoy={Boolean(finalizacion)}
             camara
             avanzado={esUsuarioDePrototipos(user.email)}
-            exercises={exercises.map((ex) => ({
-              id: ex.id,
-              nombre: ex.nombre,
-              imagen_url: ex.imagen_url,
-              video_url: ex.video_url,
-              como_hacerlo: ex.como_hacerlo,
-              series_reps: ex.series_reps,
-              alternativa: ex.alternativa_id ? alternativaPorId.get(ex.alternativa_id) ?? null : null,
-              unilateral: ex.unilateral,
-              tipoEsfuerzo: ex.tipo_esfuerzo as "compuesto" | "aislado",
-              modalidad: ex.modalidad,
-              sugerencia: sugerenciaPorEjercicio.get(ex.id) ?? null,
-              bloque: ex.bloque,
-              anteriores: anterioresPorEjercicio.get(ex.id) ?? null,
-              // Récords: contra todo lo hecho antes, en cualquier rutina y día.
-              marcas: frontera(
-                logsPrevios
-                  .filter((l) => l.exercise_definition_id === ex.id)
-                  .flatMap((l) => marcaDe(ex.modalidad, l) ?? [])
-              ),
-            }))}
+            exercises={ejerciciosDelDia}
             logsPorEjercicio={Object.fromEntries(
-              exercises.map((ex) => [
-                ex.id,
-                (logsHoy ?? []).filter((l) => l.exercise_definition_id === ex.id),
-              ])
+              exerciseIds.map((id) => [id, (logsHoy ?? []).filter((l) => l.exercise_definition_id === id)])
             )}
           />
         )}

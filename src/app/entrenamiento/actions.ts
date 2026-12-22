@@ -407,6 +407,36 @@ export async function cambiarRutinaActiva(routineId: number) {
   return { ok: true };
 }
 
+export async function guardarNota(exerciseDefinitionIdRecibido: number, nota: string) {
+  const supabase = await createClient();
+
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+
+  if (!user) {
+    return { error: "Tenés que iniciar sesión de nuevo." };
+  }
+
+  const exerciseDefinitionId = await idDeEjercicioVigente(supabase, exerciseDefinitionIdRecibido);
+  const texto = String(nota).trim().slice(0, 300);
+  const { error } = texto
+    ? await supabase
+        .from("notas_ejercicio")
+        .upsert(
+          { user_id: user.id, exercise_definition_id: exerciseDefinitionId, nota: texto, updated_at: new Date().toISOString() },
+          { onConflict: "user_id,exercise_definition_id" }
+        )
+    : await supabase.from("notas_ejercicio").delete().eq("user_id", user.id).eq("exercise_definition_id", exerciseDefinitionId);
+
+  if (error) {
+    return { error: "No se pudo guardar la nota." };
+  }
+
+  revalidatePath("/", "layout");
+  return { ok: true };
+}
+
 export async function borrarSet(logId: number) {
   const supabase = await createClient();
 

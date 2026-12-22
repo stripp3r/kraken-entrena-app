@@ -1,6 +1,6 @@
 import { adaptarPesoCorporal, type FilaMedida, type LogSerie } from "./progreso-simple";
 
-// Datos de DEMOSTRACIÓN para la pantalla de prueba "Tu progreso" (/progreso/prueba?demo=1).
+// Datos de DEMOSTRACIÓN para la pantalla de prueba "Tu progreso" (/progreso/tu-progreso?demo=1).
 // No se guardan en ninguna base: se generan en el momento, con un caso de cada tipo:
 // mejora por peso, mejora por una serie de más, estable (meseta), baja, ejercicio sin
 // peso (por repeticiones), mejora con drop set y mejora por repeticiones.

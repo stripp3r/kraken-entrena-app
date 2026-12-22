@@ -81,6 +81,9 @@ export type ExerciseFull = {
   bloque?: InfoBloque | null;
   anteriores?: SesionAnterior | null; // las series de la última vez que se hizo en este día
   marcas?: Marca[]; // mejores marcas de días anteriores (cualquier rutina), para los récords
+  nota?: string; // nota propia sobre el ejercicio; undefined si no se pueden guardar notas
+  reemplazo?: ExerciseFull | null; // la alternativa, lista para anotar series en ella
+  reemplazaA?: string | null; // solo en la alternativa: a qué ejercicio reemplaza
 };
 
 function contarSeriesCompletas(ex: ExerciseFull, logs: WorkoutLog[]): number {
@@ -118,6 +121,7 @@ export function EntrenamientoDiaCliente({
   avanzado?: boolean;
 }) {
   const router = useRouter();
+  const hoy = hoyISO();
   // Prototipo (cámara): el modelo de postura se carga en segundo plano al entrar al día, así la cámara
   // abre al instante, y se libera al salir.
   useEffect(() => {
@@ -144,6 +148,11 @@ export function EntrenamientoDiaCliente({
     return () => window.clearTimeout(t);
   }, [record]);
 
+  // Cada lugar de la rutina muestra su ejercicio o la alternativa: lo que se eligió hoy y, si no se eligió nada en
+  // esta pestaña, aquello en lo que se anotó lo último.
+  const claveElegidos = `kraken:alternativas:${hoy}:${dia}`;
+  const [elegidos, setElegidos] = useState<Record<number, boolean>>({});
+
   function avisarRecord(ejercicio: string, texto: string) {
     // eslint-disable-next-line react-hooks/purity
     setRecord({ ejercicio, texto, momento: Date.now() });
@@ -152,7 +161,6 @@ export function EntrenamientoDiaCliente({
 
   // Lo de la base más lo que todavía está en la cola del teléfono: una serie aparece apenas se carga, haya señal o no.
   const cola = useColaSeries();
-  const hoy = hoyISO();
   const logsPorEjercicio = useMemo(() => {
     const out: Record<number, WorkoutLog[]> = {};
     const idPorMomento = new Map<number, number>();
@@ -191,12 +199,43 @@ export function EntrenamientoDiaCliente({
     if (llegadas.length) quitarDeLaCola(llegadas);
   }, [logsDeLaBase, cola, userId]);
 
-  const activo = exercises.find((e) => e.id === activoId);
+  const ultimoAnotado = (id: number) => Date.parse(logsPorEjercicio[id]?.at(-1)?.created_at ?? "") || 0;
+  const enPantalla = exercises.map((ex) => {
+    if (!ex.reemplazo) return ex;
+    const usarAlternativa = elegidos[ex.id] ?? ultimoAnotado(ex.reemplazo.id) > ultimoAnotado(ex.id);
+    return usarAlternativa ? ex.reemplazo : ex;
+  });
+  // Para el resumen cuentan los dos: se puede haber empezado en uno y seguido en el otro.
+  const todos = exercises.flatMap((ex) => (ex.reemplazo ? [ex, ex.reemplazo] : [ex]));
+  const lugarDe = (id: number) => exercises.find((ex) => ex.id === id || ex.reemplazo?.id === id);
+
+  function cambiarEjercicio(actualId: number) {
+    const original = lugarDe(actualId);
+    if (!original?.reemplazo) return;
+    const aLaAlternativa = actualId === original.id;
+    setElegidos((previos) => {
+      const nuevos = { ...previos, [original.id]: aLaAlternativa };
+      try {
+        sessionStorage.setItem(claveElegidos, JSON.stringify(nuevos));
+      } catch {
+        // sin almacenamiento: la elección dura lo que dure la pantalla
+      }
+      return nuevos;
+    });
+    if (activoId !== actualId) setDescansoHasta(null);
+    setActivoId(aLaAlternativa ? original.reemplazo.id : original.id);
+  }
+
+  const activo = enPantalla.find((e) => e.id === activoId);
   // El lado a registrar sale de lo ya registrado hoy, no de un estado propio
   // (ver lib/lado-pendiente.ts) -- por eso sobrevive igual a cualquier
   // recarga, pestaña descartada o descanso que se perdió en segundo plano.
   const lado = activo?.unilateral ? ladoPendiente(logsPorEjercicio[activo.id] ?? []) : null;
-  const seriesCompletas = activo ? contarSeriesCompletas(activo, logsPorEjercicio[activo.id] ?? []) : 0;
+  const lugar = activo ? lugarDe(activo.id) : undefined;
+  const seriesCompletas = [lugar, lugar?.reemplazo].reduce(
+    (total, ex) => total + (ex ? contarSeriesCompletas(ex, logsPorEjercicio[ex.id] ?? []) : 0),
+    0
+  );
   const listoParaOtro = seriesCompletas >= seriesObjetivoDe(activo?.series_reps ?? null);
 
   // Si el usuario navegó a otra pestaña de la app (Progreso, Inicio) y vuelve
@@ -211,9 +250,14 @@ export function EntrenamientoDiaCliente({
   // primer render coincida con el del servidor y no haya salto de hidratación.
   useEffect(() => {
     /* eslint-disable react-hooks/set-state-in-effect */
+    try {
+      setElegidos(JSON.parse(sessionStorage.getItem(claveElegidos) ?? "{}"));
+    } catch {
+      // elección ilegible: se deduce de lo anotado
+    }
     if (finalizadoHoy) return;
     const guardada = leerSesionActiva();
-    if (guardada?.dia === dia && exercises.some((e) => e.id === guardada.activoId)) {
+    if (guardada?.dia === dia && exercises.some((e) => e.id === guardada.activoId || e.reemplazo?.id === guardada.activoId)) {
       setSesionActiva(true);
       setActivoId(guardada.activoId);
       // Solo se restaura el cronómetro si todavía no venció. Si venció con la
@@ -245,7 +289,7 @@ export function EntrenamientoDiaCliente({
   function iniciar() {
     prepararAlertas();
     setSesionActiva(true);
-    setActivoId(exercises[0]?.id ?? null);
+    setActivoId(enPantalla[0]?.id ?? null);
     setDescansoHasta(null);
   }
 
@@ -294,7 +338,7 @@ export function EntrenamientoDiaCliente({
     // Biserie: pasa solo al ejercicio siguiente del bloque (descanso corto) y, al cerrar la ronda, vuelve al primero
     // (descanso de cierre). En la última ronda cae en el descanso común. Cada ejercicio guarda sus propias series.
     if (activo.bloque && !activo.unilateral) {
-      const miembros = exercises.filter((e) => e.bloque?.numero === activo.bloque?.numero);
+      const miembros = enPantalla.filter((e) => e.bloque?.numero === activo.bloque?.numero);
       const t = transicionBloque(miembros, activo.id, activo.bloque, seriesCompletas, seriesObjetivoDe(miembros[0]?.series_reps ?? null));
       if (t.siguienteId !== null) {
         setActivoId(t.siguienteId);
@@ -342,9 +386,9 @@ export function EntrenamientoDiaCliente({
             Ese registro quedó cerrado. Si querés seguir entrenando hoy, elegí otro día.
           </p>
         </div>
-        <ResumenEntreno ejercicios={exercises} logs={logsPorEjercicio} />
+        <ResumenEntreno ejercicios={todos} logs={logsPorEjercicio} />
         <div className="grid grid-cols-2 gap-3">
-          {exercises.map((ex) => (
+          {enPantalla.map((ex) => (
             <ExerciseCard key={ex.id} exercise={ex} dia={dia} logsDeHoy={[]} compacto />
           ))}
         </div>
@@ -366,6 +410,7 @@ export function EntrenamientoDiaCliente({
         avanzado={avanzado}
         compacto={!sesionActiva}
         onSeleccionar={sesionActiva && !esActivo ? () => seleccionar(ex.id) : undefined}
+        onCambiarEjercicio={sesionActiva && lugarDe(ex.id)?.reemplazo ? () => cambiarEjercicio(ex.id) : undefined}
         sesion={
           esActivo
             ? {
@@ -406,7 +451,7 @@ export function EntrenamientoDiaCliente({
       )}
 
       <div className={sesionActiva ? "flex flex-col gap-3" : "grid grid-cols-2 gap-3"}>
-        {agruparBloques(exercises).map((g) =>
+        {agruparBloques(enPantalla).map((g) =>
           g.bloque ? (
             <div
               key={`bloque-${g.bloque.numero}-${g.items[0].id}`}
@@ -437,7 +482,7 @@ export function EntrenamientoDiaCliente({
               >
                 {verResumen ? "Ocultar resumen" : "Ver resumen de hoy"}
               </button>
-              {verResumen && <ResumenEntreno ejercicios={exercises} logs={logsPorEjercicio} enCurso />}
+              {verResumen && <ResumenEntreno ejercicios={todos} logs={logsPorEjercicio} enCurso />}
             </>
           )}
           <button

@@ -2,6 +2,8 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { BackLink } from "@/components/back-link";
 import { requireCoach } from "@/lib/auth/coach";
+import { hace, SIN_ACTIVIDAD } from "@/lib/actividad-clientes";
+import { actividadDeClientes } from "@/lib/actividad-clientes-servidor";
 
 const LETRAS_DIA = ["A", "B", "C", "D", "E", "F", "G"];
 
@@ -25,6 +27,8 @@ export default async function CoachClientePage({
   }
 
   const routine = Array.isArray(cliente.routines) ? cliente.routines[0] : cliente.routines;
+  // Ya se comprobó arriba que es un cliente.
+  const actividad = (await actividadDeClientes([clientId])).get(clientId) ?? SIN_ACTIVIDAD;
 
   // Formulario de ingreso de la mentoría (si ya lo completó). El coach lo lee
   // por la policy "coach lee formularios de ingreso" (migración 101).
@@ -56,6 +60,28 @@ export default async function CoachClientePage({
           <h1 className="text-center font-[family-name:var(--font-display)] text-4xl tracking-wide text-white">
             {cliente.nombre ?? "Cliente"} {cliente.apellido ?? ""}
           </h1>
+        </div>
+
+        <div className="mt-6 rounded-lg border border-border bg-bg-card p-4">
+          <h2 className="mb-2 text-sm font-medium text-white">Actividad</h2>
+          <p className="text-sm text-gray-200">{hace(actividad.diasSin)}</p>
+          {actividad.ultimo && (
+            <p className="text-xs text-gray-500">
+              {actividad.diasSemana} {actividad.diasSemana === 1 ? "día" : "días"} en la última semana · {actividad.diasMes} en las últimas 4
+            </p>
+          )}
+          {actividad.records.length > 0 && (
+            <ul className="mt-3 flex flex-col gap-1 border-t border-border pt-3 text-xs">
+              {actividad.records.map((r) => (
+                <li key={`${r.fecha}-${r.ejercicio}`} className="flex justify-between gap-3">
+                  <span className="text-gray-200">
+                    🏆 {r.ejercicio} <span className="text-gray-500">({r.fecha.slice(8, 10)}/{r.fecha.slice(5, 7)})</span>
+                  </span>
+                  <span className="flex-none text-amber-300">{r.serie}</span>
+                </li>
+              ))}
+            </ul>
+          )}
         </div>
 
         {ingreso && (
