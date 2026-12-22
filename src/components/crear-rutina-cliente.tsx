@@ -35,6 +35,7 @@ import {
 import { LIMITES_RUTINA, validarRutina } from "@/lib/validar-rutina";
 import { FILTRO_TODOS, filtrarCatalogo } from "@/lib/buscar-ejercicios";
 import { conConexion } from "@/lib/accion-segura";
+import { miniaturaDe } from "./imagen-ejercicio";
 
 const diaVacio = (): DiaWizard => ({ gruposMusculares: [], ejercicios: [] });
 
@@ -433,11 +434,10 @@ export function CrearRutinaCliente({
                     >
                       <div className="relative w-full">
                         {ex.imagen_url ? (
-                          // loading="lazy": cada imagen es un GIF animado de ~100 KB; sin esto el teléfono baja de
-                          // una vez todos los del grupo (hasta ~10 MB) aunque se vean unos pocos.
+                          // Solo la imagen quieta y liviana: acá se elige de una lista larga.
                           // eslint-disable-next-line @next/next/no-img-element
                           <img
-                            src={ex.imagen_url}
+                            src={miniaturaDe(ex.imagen_url)}
                             alt=""
                             loading="lazy"
                             decoding="async"

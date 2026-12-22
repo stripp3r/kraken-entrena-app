@@ -21,6 +21,8 @@ import { leerPreferencia } from "@/lib/voz";
 import { conConexion } from "@/lib/accion-segura";
 import { creadoEnDeIdLocal, editarEnCola, encolar, leerCola, quitarDeLaCola, sePuedeTocar } from "@/lib/cola-series";
 import { BotonBorrar } from "./boton-borrar";
+import { ImagenEjercicio } from "./imagen-ejercicio";
+import { marcaDe, recordDe, type Marca } from "@/lib/records";
 import type { SesionAnterior } from "./entrenamiento-dia-cliente";
 
 type WorkoutLog = {
@@ -60,6 +62,7 @@ type Exercise = {
   alternativa: ExerciseAlternativa | null;
   sugerencia?: Sugerencia | null;
   anteriores?: SesionAnterior | null;
+  marcas?: Marca[]; // mejores marcas de días anteriores, para avisar récords
   modalidad?: ModalidadCarga;
 };
 
@@ -74,6 +77,8 @@ export type SesionActiva = {
   onSetGuardado: (opciones?: { sinDescanso?: boolean }) => void;
   onDescansoTerminado: () => void;
   onSaltarDescanso: () => void;
+  onSumarDescanso: (segundos: number) => void;
+  onRecord: (ejercicio: string, texto: string) => void;
   onFinalizarEjercicio: () => void;
 };
 
@@ -234,24 +239,30 @@ export function ExerciseCard({
 
     const tipo: TipoSerie = pendiente ? "drop" : conDropset && modo === "dropset" ? "dropset" : "normal";
 
+    const serie = {
+      peso: modalidad === "con_peso" && setActivo.peso ? aNumero(setActivo.peso) : null,
+      reps: setActivo.reps ? Number(setActivo.reps) : null,
+      lastre: modalidad === "peso_corporal" && setActivo.lastre ? aNumero(setActivo.lastre) : null,
+      segundos: modalidad === "tiempo" && setActivo.segundos ? Number(setActivo.segundos) : null,
+      // Una bajada es siempre al fallo: no se pregunta el RIR.
+      rir: tipo === "drop" ? 0 : setActivo.rir ? Number(setActivo.rir) : null,
+      lado: sesion.lado,
+      tipo,
+      dropDe: pendiente?.padreId ?? null,
+    };
     // Se anota en el teléfono y aparece al instante; SincronizadorSeries la envía (ya, o cuando vuelva la señal).
-    encolar({
-      userId,
-      exerciseId: exercise.id,
-      dia,
-      nombre: exercise.nombre,
-      set: {
-        peso: modalidad === "con_peso" && setActivo.peso ? aNumero(setActivo.peso) : null,
-        reps: setActivo.reps ? Number(setActivo.reps) : null,
-        lastre: modalidad === "peso_corporal" && setActivo.lastre ? aNumero(setActivo.lastre) : null,
-        segundos: modalidad === "tiempo" && setActivo.segundos ? Number(setActivo.segundos) : null,
-        // Una bajada es siempre al fallo: no se pregunta el RIR.
-        rir: tipo === "drop" ? 0 : setActivo.rir ? Number(setActivo.rir) : null,
-        lado: sesion.lado,
-        tipo,
-        dropDe: pendiente?.padreId ?? null,
-      },
-    });
+    encolar({ userId, exerciseId: exercise.id, dia, nombre: exercise.nombre, set: serie });
+
+    const record =
+      tipo === "drop"
+        ? null
+        : recordDe(
+            modalidad,
+            serie,
+            exercise.marcas ?? [],
+            logsDeHoy.filter((l) => l.tipo_serie !== "drop").flatMap((l) => marcaDe(modalidad, l) ?? [])
+          );
+    if (record) sesion.onRecord(exercise.nombre, record);
 
     setSetActivo(emptyRow);
     setRirEstimado(false);
@@ -348,10 +359,7 @@ export function ExerciseCard({
     >
       <div className="flex flex-col gap-2">
         {exercise.imagen_url && (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img
-            loading="lazy"
-            decoding="async"
+          <ImagenEjercicio
             src={exercise.imagen_url}
             alt={exercise.nombre}
             className={
@@ -492,14 +500,13 @@ export function ExerciseCard({
             {exercise.alternativa.nombre}
           </h3>
           {exercise.alternativa.imagen_url && (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img
-              loading="lazy"
-              decoding="async"
-              src={exercise.alternativa.imagen_url}
-              alt={exercise.alternativa.nombre}
-              className="mb-3 h-56 w-full rounded-md bg-white object-contain"
-            />
+            <div className="mb-3">
+              <ImagenEjercicio
+                src={exercise.alternativa.imagen_url}
+                alt={exercise.alternativa.nombre}
+                className="h-56 w-full rounded-md bg-white object-contain"
+              />
+            </div>
           )}
           {exercise.alternativa.como_hacerlo && (
             <p className="whitespace-pre-line text-sm text-gray-300">
@@ -638,6 +645,7 @@ export function ExerciseCard({
                 etiqueta={sesion.etiquetaDescanso}
                 onTerminar={sesion.onDescansoTerminado}
                 onSaltar={sesion.onSaltarDescanso}
+                onSumar={sesion.onSumarDescanso}
               />
             ) : (
               <>

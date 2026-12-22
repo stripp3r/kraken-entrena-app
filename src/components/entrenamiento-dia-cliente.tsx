@@ -17,6 +17,8 @@ import { conConexion } from "@/lib/accion-segura";
 import { usePantallaEncendida } from "@/lib/pantalla-encendida";
 import { idLocalDe, quitarDeLaCola, useColaSeries } from "@/lib/cola-series";
 import { fechaISO } from "@/lib/fecha";
+import { ResumenEntreno } from "./resumen-entreno";
+import type { Marca } from "@/lib/records";
 
 const OBJETIVO_SERIES_DEFAULT = 3;
 
@@ -78,6 +80,7 @@ export type ExerciseFull = {
   // Biserie (migración 113): este ejercicio se hace seguido de los otros del mismo bloque.
   bloque?: InfoBloque | null;
   anteriores?: SesionAnterior | null; // las series de la última vez que se hizo en este día
+  marcas?: Marca[]; // mejores marcas de días anteriores (cualquier rutina), para los récords
 };
 
 function contarSeriesCompletas(ex: ExerciseFull, logs: WorkoutLog[]): number {
@@ -131,7 +134,21 @@ export function EntrenamientoDiaCliente({
   const [finalizando, setFinalizando] = useState(false);
   const [mostrarConfirmacion, setMostrarConfirmacion] = useState(false);
   const [errorFinalizar, setErrorFinalizar] = useState<string | null>(null);
+  const [record, setRecord] = useState<{ ejercicio: string; texto: string; momento: number } | null>(null);
+  const [verResumen, setVerResumen] = useState(false);
   usePantallaEncendida(sesionActiva);
+
+  useEffect(() => {
+    if (!record) return;
+    const t = window.setTimeout(() => setRecord(null), 7000);
+    return () => window.clearTimeout(t);
+  }, [record]);
+
+  function avisarRecord(ejercicio: string, texto: string) {
+    // eslint-disable-next-line react-hooks/purity
+    setRecord({ ejercicio, texto, momento: Date.now() });
+    navigator.vibrate?.([80, 60, 80, 60, 200]);
+  }
 
   // Lo de la base más lo que todavía está en la cola del teléfono: una serie aparece apenas se carga, haya señal o no.
   const cola = useColaSeries();
@@ -254,6 +271,7 @@ export function EntrenamientoDiaCliente({
     setDescansoHasta(null);
     borrarSesionActiva();
     router.refresh();
+    window.scrollTo({ top: 0 });
   }
 
   function seleccionar(id: number) {
@@ -304,6 +322,10 @@ export function EntrenamientoDiaCliente({
     setDescansoHasta(null);
   }
 
+  function sumarDescanso(segundos: number) {
+    setDescansoHasta((h) => (h ? h + segundos * 1000 : h));
+  }
+
   function finalizarEjercicio() {
     setActivoId(null);
     setDescansoHasta(null);
@@ -320,6 +342,7 @@ export function EntrenamientoDiaCliente({
             Ese registro quedó cerrado. Si querés seguir entrenando hoy, elegí otro día.
           </p>
         </div>
+        <ResumenEntreno ejercicios={exercises} logs={logsPorEjercicio} />
         <div className="grid grid-cols-2 gap-3">
           {exercises.map((ex) => (
             <ExerciseCard key={ex.id} exercise={ex} dia={dia} logsDeHoy={[]} compacto />
@@ -354,6 +377,8 @@ export function EntrenamientoDiaCliente({
                 onSetGuardado,
                 onDescansoTerminado: terminarDescanso,
                 onSaltarDescanso: terminarDescanso,
+                onSumarDescanso: sumarDescanso,
+                onRecord: avisarRecord,
                 onFinalizarEjercicio: finalizarEjercicio,
               }
             : undefined
@@ -403,6 +428,18 @@ export function EntrenamientoDiaCliente({
 
       {sesionActiva && (
         <div className="flex flex-col gap-2 border-t border-border pt-4">
+          {Object.values(logsPorEjercicio).some((l) => l.length > 0) && (
+            <>
+              <button
+                type="button"
+                onClick={() => setVerResumen((v) => !v)}
+                className="rounded-md border border-border-strong py-2 text-sm text-gray-300"
+              >
+                {verResumen ? "Ocultar resumen" : "Ver resumen de hoy"}
+              </button>
+              {verResumen && <ResumenEntreno ejercicios={exercises} logs={logsPorEjercicio} enCurso />}
+            </>
+          )}
           <button
             disabled={finalizando}
             onClick={pedirFinalizar}
@@ -419,6 +456,20 @@ export function EntrenamientoDiaCliente({
             querés cerrar el registro de hoy ({fechaLegible(hoyISO())}) para no volver a tocarlo.
           </p>
         </div>
+      )}
+
+      {record && (
+        <button
+          key={record.momento}
+          type="button"
+          onClick={() => setRecord(null)}
+          role="status"
+          className="fixed left-4 right-4 top-[calc(env(safe-area-inset-top)+4rem)] z-40 mx-auto max-w-sm rounded-lg border border-amber-400 bg-amber-950 p-3 text-center shadow-lg"
+        >
+          <span className="block text-base font-semibold text-amber-300">🏆 ¡Récord personal!</span>
+          <span className="block text-sm text-white">{record.ejercicio}</span>
+          <span className="block text-xs text-amber-200">{record.texto}</span>
+        </button>
       )}
 
       {mostrarConfirmacion && (

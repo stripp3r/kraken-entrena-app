@@ -424,3 +424,10 @@ Pedido del coach (referencias: reels de @arshman y @ingenia.ai con análisis de 
 - **Errores de clientes:** `VigiaDeErrores` y `error.tsx` mandan email al coach (`errores/actions.ts`, máximo 5 por día; usa `COACH_EMAIL`/`RESEND_API_KEY`).
 - Next.js 16.4.6 (sin avisos en `npm audit`). El día que toca se resalta en `/entrenamiento/dias`.
 - Probado con simulador (cola y servidor) y en el navegador con datos de mentira; falta probar en un teléfono con sesión real.
+
+## Descanso, récords, resumen e imágenes livianas (2026-12-22)
+- Descanso: botón "+15 s" y reloj chico fijo arriba cuando el grande queda fuera de pantalla (`descanso-timer.tsx`).
+- Récords (`lib/records.ts`): se avisan al cargar la serie, contra TODO el historial del ejercicio (cualquier rutina y día; no es la comparación por día del análisis). La primera vez no es récord y las bajadas no cuentan.
+- Resumen de hoy (`lib/resumen-entreno.ts`): al finalizar y con "Ver resumen de hoy". Compara contra la última vez del MISMO día; con el entreno en curso no compara ejercicios a medias.
+- Historial de series: leerlo con `lib/historial-series.ts` (de a páginas). Supabase corta en 1000 filas y en orden ascendente se perdía lo más nuevo.
+- Imágenes de ejercicios: usar `ImagenEjercicio` / `miniaturaDe` (`components/imagen-ejercicio.tsx`), no `<img src={imagen_url}>`: el GIF completo se baja solo al tocar. `/api/miniatura` está fuera del proxy y solo sirve el depósito público `ejercicios`; si se reemplaza un GIF con el mismo nombre, la miniatura vieja puede quedar hasta un mes en el teléfono.
