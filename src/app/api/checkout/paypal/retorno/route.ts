@@ -57,7 +57,10 @@ async function manejarRetorno(request: NextRequest) {
   });
 
   if (resultado.error) {
-    return NextResponse.redirect(new URL("/compra/error", request.url));
+    // El cobro ya está hecho: si falló nuestro registro, el aviso de PayPal lo reintenta. Mostrar "error" invitaba a
+    // pagar de nuevo.
+    const destino = resultado.error.startsWith("Producto desconocido") ? "/compra/error" : "/compra/pendiente";
+    return NextResponse.redirect(new URL(destino, request.url));
   }
 
   return NextResponse.redirect(new URL(`/compra/gracias?tipo=plan&producto=${encodeURIComponent(productoSlug)}`, request.url));

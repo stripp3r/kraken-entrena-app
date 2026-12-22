@@ -115,6 +115,12 @@ export async function marcarSuscripcionActiva({
   }
 }
 
+// Al acreditar un cobro, si la base falla se corta SIN marcarlo como hecho: el
+// webhook responde error y Mercado Pago / PayPal reintentan el aviso.
+function exigirSinError(paso: string, error: { message: string } | null) {
+  if (error) throw new Error(`No se pudo ${paso}: ${error.message}`);
+}
+
 // Un cobro de Golden se acreditó (alta o renovación): empuja premium_hasta
 // un período (1 mes o 1 año, según la frecuencia) más allá de lo que sea
 // mayor entre hoy y premium_hasta actual, marca el origen 'golden' y deja
@@ -142,22 +148,24 @@ export async function acreditarCobroGolden({
   const supabase = createAdminClient();
   const hoy = hoyISO();
 
-  const { data: sub } = await supabase
+  const { data: sub, error: subError } = await supabase
     .from("suscripciones")
     .select("ultimo_cobro_id, proximo_cobro, estado")
     .eq("proveedor", proveedor)
     .eq("proveedor_sub_id", proveedorSubId)
     .maybeSingle();
+  exigirSinError("leer la suscripción", subError);
 
   if (sub?.ultimo_cobro_id === cobroId) {
     return { ok: true, yaAcreditado: true };
   }
 
-  const { data: perfil } = await supabase
+  const { data: perfil, error: perfilError } = await supabase
     .from("profiles")
     .select("premium_hasta")
     .eq("id", userId)
-    .single();
+    .maybeSingle();
+  exigirSinError("leer el perfil", perfilError);
 
   // Si venía de una gracia por pago rechazado, premium_hasta tiene 2 días de
   // más: el período nuevo se cuenta desde el vencimiento ORIGINAL, no desde
@@ -167,10 +175,11 @@ export async function acreditarCobroGolden({
   const base = vigente && vigente > hoy ? vigente : hoy;
   const nuevoHasta = frecuencia === "mensual" ? unMesDesde(base) : unAnioDesde(base);
 
-  await supabase
+  const { error: accesoError } = await supabase
     .from("profiles")
     .update({ premium_hasta: nuevoHasta, premium_origen: "golden" })
     .eq("id", userId);
+  exigirSinError("dar el acceso", accesoError);
 
   // El proveedor no siempre manda la próxima fecha de cobro en este evento
   // -- si no vino, se conserva la que ya había, o se usa nuevoHasta como
@@ -265,22 +274,24 @@ export async function acreditarCobroMentoriaOnline({
   const supabase = createAdminClient();
   const hoy = hoyISO();
 
-  const { data: sub } = await supabase
+  const { data: sub, error: subError } = await supabase
     .from("suscripciones")
     .select("ultimo_cobro_id, proximo_cobro, estado")
     .eq("proveedor", proveedor)
     .eq("proveedor_sub_id", proveedorSubId)
     .maybeSingle();
+  exigirSinError("leer la suscripción", subError);
 
   if (sub?.ultimo_cobro_id === cobroId) {
     return { ok: true, yaAcreditado: true };
   }
 
-  const { data: perfil } = await supabase
+  const { data: perfil, error: perfilError } = await supabase
     .from("profiles")
     .select("premium_hasta")
     .eq("id", userId)
-    .single();
+    .maybeSingle();
+  exigirSinError("leer el perfil", perfilError);
 
   // Ver el mismo bloque en acreditarCobroGolden: la gracia no se regala.
   const original = await graciaOriginal(proveedor, proveedorSubId);
@@ -288,10 +299,11 @@ export async function acreditarCobroMentoriaOnline({
   const base = vigente && vigente > hoy ? vigente : hoy;
   const nuevoHasta = unMesDesde(base);
 
-  await supabase
+  const { error: accesoError } = await supabase
     .from("profiles")
     .update({ premium_hasta: nuevoHasta, premium_origen: "mentoria", modalidad_mentoria: "online" })
     .eq("id", userId);
+  exigirSinError("dar el acceso", accesoError);
 
   const proximoCobroFinal = proximoCobro ?? sub?.proximo_cobro ?? nuevoHasta;
 

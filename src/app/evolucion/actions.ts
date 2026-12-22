@@ -28,25 +28,46 @@ export async function subirFotoProgreso(formData: FormData) {
     return { error: "Elegí una foto para subir." };
   }
 
-  const extension = file.name.split(".").pop() || "jpg";
-  const storagePath = `${user.id}/${fecha}-${tipo}.${extension}`;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(fecha) || !["frontal", "lateral", "trasera"].includes(tipo)) {
+    return { error: "Revisá la fecha de la foto." };
+  }
 
-  const { error: uploadError } = await supabase.storage
-    .from("progress-photos")
-    .upload(storagePath, file, { upsert: true });
+  // Ni el depósito ni la tabla permiten "pisar" (no hay permiso de modificar): cada subida va a un archivo nuevo y,
+  // si ese día ya tenía foto de este tipo, se reemplaza el registro y se borra el archivo anterior.
+  const { data: previa } = await supabase
+    .from("progress_photos")
+    .select("id, storage_path")
+    .eq("user_id", user.id)
+    .eq("fecha", fecha)
+    .eq("tipo", tipo)
+    .maybeSingle();
+
+  const extension = (file.name.split(".").pop() || "").toLowerCase().replace(/[^a-z0-9]/g, "") || "jpg";
+  const storagePath = `${user.id}/${fecha}-${tipo}-${Date.now()}.${extension}`;
+
+  const { error: uploadError } = await supabase.storage.from("progress-photos").upload(storagePath, file);
 
   if (uploadError) {
-    return { error: uploadError.message };
+    return { error: "No se pudo subir la foto. Probá de nuevo." };
   }
 
-  const { error } = await supabase.from("progress_photos").upsert(
-    { user_id: user.id, fecha, tipo, storage_path: storagePath },
-    { onConflict: "user_id,fecha,tipo" }
-  );
+  const { error: errorBorrar } = previa
+    ? await supabase.from("progress_photos").delete().eq("id", previa.id).eq("user_id", user.id)
+    : { error: null };
+  const { error } = errorBorrar
+    ? { error: errorBorrar }
+    : await supabase.from("progress_photos").insert({ user_id: user.id, fecha, tipo, storage_path: storagePath });
 
   if (error) {
-    return { error: error.message };
+    // Se deshace: queda como estaba.
+    if (previa && !errorBorrar) {
+      await supabase.from("progress_photos").insert({ user_id: user.id, fecha, tipo, storage_path: previa.storage_path });
+    }
+    await supabase.storage.from("progress-photos").remove([storagePath]);
+    return { error: "No se pudo guardar la foto. Probá de nuevo." };
   }
+
+  if (previa) await supabase.storage.from("progress-photos").remove([previa.storage_path]);
 
   revalidatePath("/", "layout");
   return { ok: true };

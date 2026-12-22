@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { crearPreferencia } from "@/lib/mercadopago";
+import { rutaDeSuscripcion } from "@/lib/checkout-suscripcion";
 
 // Link de "Pagar con Mercado Pago" del sitio web: llama acá con
 // ?producto=<slug> y termina redirigiendo al Checkout Pro de Mercado Pago.
@@ -9,6 +10,11 @@ export async function GET(request: NextRequest) {
 
   if (!slug) {
     return NextResponse.json({ error: "Falta el parámetro 'producto'." }, { status: 400 });
+  }
+
+  const suscripcion = rutaDeSuscripcion(slug, "mercadopago");
+  if (suscripcion) {
+    return NextResponse.redirect(new URL(suscripcion, request.url));
   }
 
   const supabase = createAdminClient();

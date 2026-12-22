@@ -438,3 +438,9 @@ Pedido del coach (referencias: reels de @arshman y @ingenia.ai con análisis de 
 - Nota por ejercicio: tabla `notas_ejercicio` (migración 124). Si la tabla no existe, la app simplemente no muestra la opción.
 - "¿Progresé?" (`/progreso/tu-progreso`) ya es para todos; `?demo=1` solo cuentas de prototipos.
 - Calentamiento sugerido (`lib/calentamiento.ts`): orientativo, no se registra.
+
+## Chequeo general (2026-12-22)
+
+- **Fotos de evolución**: se achican en el teléfono (`src/lib/achicar-foto.ts`) porque el servidor corta los envíos en 1 MB. Ni el depósito `progress-photos` ni la tabla `progress_photos` tienen permiso de modificar: reemplazar = archivo nuevo + borrar el anterior (nunca `upsert`).
+- **Consultas a `workout_logs` de más de un día**: siempre de a páginas de 1000 (también en el registro de una rutina, `progreso/historial/[id]`, que además muestra las alternativas anotadas).
+- **Pagos**: (1) una compra suelta no toca a quien tiene Golden o mentoría AL DÍA (`esPremium`); si venció, sí abre sus 3 meses; (2) `golden-*` y `mentoria-online-*` en el pago único redirigen a la suscripción (`lib/checkout-suscripcion.ts`); (3) compra repetida (23505) no es error; (4) si la base falla al dar el acceso, la compra queda sin cuenta / el cobro sin marcar y el webhook responde error para que el proveedor reintente. No volver a ignorar esos errores.

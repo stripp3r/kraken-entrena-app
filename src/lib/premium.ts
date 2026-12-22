@@ -288,7 +288,11 @@ export function obtenerSuscripcion(
   const etiquetaFrecuencia =
     sub?.frecuencia === "mensual" ? " mensual" : sub?.frecuencia === "anual" ? " anual" : "";
 
-  if (sub && sub.estado !== "vencida") {
+  // Una suscripción cancelada solo se muestra mientras dure lo ya pagado: nada la pasa a "vencida", así que sin esto
+  // quedaba "Golden · hasta <fecha vieja>" para siempre.
+  const terminada = sub?.estado === "cancelada" && !(sub.cancelada_al && sub.cancelada_al.slice(0, 10) >= hoyISO());
+
+  if (sub && sub.estado !== "vencida" && !terminada) {
     if (sub.estado === "pausada") {
       return { texto: `Golden${etiquetaFrecuencia} · pago pendiente`, tono: "pendiente" };
     }

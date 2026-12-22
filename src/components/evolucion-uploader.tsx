@@ -5,6 +5,7 @@ import { useState } from "react";
 import { subirFotoProgreso } from "@/app/evolucion/actions";
 import { hoyISO } from "@/lib/fecha";
 import { conConexion } from "@/lib/accion-segura";
+import { achicarFoto } from "@/lib/achicar-foto";
 
 type Tipo = "frontal" | "lateral" | "trasera";
 
@@ -32,7 +33,11 @@ function BotonFoto({
           type="file"
           accept="image/*"
           disabled={subiendo}
-          onChange={(e) => onElegir(tipo, e.target.files?.[0])}
+          onChange={(e) => {
+            onElegir(tipo, e.target.files?.[0]);
+            // Permite volver a elegir el mismo archivo si algo falló.
+            e.target.value = "";
+          }}
           className="hidden"
         />
       </label>
@@ -51,10 +56,19 @@ export function EvolucionUploader() {
     setSubiendo(tipo);
     setError(null);
 
+    let foto: File;
+    try {
+      foto = await achicarFoto(file);
+    } catch {
+      setSubiendo(null);
+      setError("No pudimos leer esa foto. Probá con otra (JPG o PNG).");
+      return;
+    }
+
     const formData = new FormData();
     formData.set("fecha", fecha);
     formData.set("tipo", tipo);
-    formData.set("file", file);
+    formData.set("file", foto);
 
     const result = await conConexion(() => subirFotoProgreso(formData));
     setSubiendo(null);

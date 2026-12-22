@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { crearOrdenPaypal } from "@/lib/paypal";
+import { rutaDeSuscripcion } from "@/lib/checkout-suscripcion";
 
 // Link de "Pagar con PayPal" del sitio web: llama acá con ?producto=<slug> y
 // termina redirigiendo a la página de aprobación de PayPal. Mismo patrón que
@@ -10,6 +11,11 @@ export async function GET(request: NextRequest) {
 
   if (!slug) {
     return NextResponse.json({ error: "Falta el parámetro 'producto'." }, { status: 400 });
+  }
+
+  const suscripcion = rutaDeSuscripcion(slug, "paypal");
+  if (suscripcion) {
+    return NextResponse.redirect(new URL(suscripcion, request.url));
   }
 
   const supabase = createAdminClient();

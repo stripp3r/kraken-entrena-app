@@ -113,6 +113,10 @@ export async function confirmarCodigoReclamo(userId: string, emailCompraCrudo: s
     if (r.ok) enlazadas++;
   }
 
+  if (enlazadas === 0 && compras?.length) {
+    return { error: "No pudimos darte el acceso. Pedí un código nuevo y probá otra vez." };
+  }
+
   if (enlazadas > 0) {
     const { data: u } = await admin.auth.admin.getUserById(userId);
     await avisarCoach({

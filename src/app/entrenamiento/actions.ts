@@ -306,7 +306,8 @@ export async function finalizarEntrenamientoDia(dia: string, routineId: number |
       dia,
       fecha: hoyISO(),
     },
-    { onConflict: "user_id,dia,fecha" }
+    // Si ya estaba finalizado hoy, no se toca: no hay permiso de modificar y pedirlo daba error.
+    { onConflict: "user_id,dia,fecha", ignoreDuplicates: true }
   );
 
   if (error) {

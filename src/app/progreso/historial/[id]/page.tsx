@@ -90,7 +90,7 @@ export default async function HistorialDetallePage({
 
   const { data: routineExercises } = await supabase
     .from("routine_exercises")
-    .select("dia, orden, exercise_definition_id, series_reps, exercise_definitions(nombre, modalidad_carga)")
+    .select("dia, orden, exercise_definition_id, series_reps, exercise_definitions(nombre, modalidad_carga, alternativa_id)")
     .eq("routine_id", historial.routine_id)
     .order("dia", { ascending: true })
     .order("orden", { ascending: true });
@@ -98,7 +98,7 @@ export default async function HistorialDetallePage({
   const modalidadDe = new Map<number, ModalidadCarga>();
   const ejerciciosPorDia = new Map<
     string,
-    { id: number; nombre: string; series_reps: string | null }[]
+    { id: number; nombre: string; series_reps: string | null; alternativaId: number | null }[]
   >();
   for (const re of routineExercises ?? []) {
     if (re.exercise_definition_id === null) continue;
@@ -111,12 +111,23 @@ export default async function HistorialDetallePage({
       id: re.exercise_definition_id,
       nombre: def?.nombre ?? "",
       series_reps: re.series_reps ?? null,
+      alternativaId: (def?.alternativa_id ?? null) as number | null,
     });
     ejerciciosPorDia.set(re.dia, lista);
   }
 
+  // También las alternativas: en la sesión se pueden anotar series en ellas.
+  const alternativaIds = [...new Set([...ejerciciosPorDia.values()].flat().map((e) => e.alternativaId).filter((id): id is number => id !== null))];
+  const { data: alternativas } = alternativaIds.length
+    ? await supabase.from("exercise_definitions").select("id, nombre, modalidad_carga").in("id", alternativaIds)
+    : { data: [] as { id: number; nombre: string; modalidad_carga: string | null }[] };
+  for (const a of alternativas ?? []) modalidadDe.set(a.id as number, modalidadValida(a.modalidad_carga));
+
   const exerciseIds = [
-    ...new Set((routineExercises ?? []).map((re) => re.exercise_definition_id).filter((id): id is number => id !== null)),
+    ...new Set([
+      ...(routineExercises ?? []).map((re) => re.exercise_definition_id).filter((id): id is number => id !== null),
+      ...alternativaIds,
+    ]),
   ];
 
   const desde = inicioDelDiaArgentinaUTC(historial.fecha_inicio);
@@ -124,24 +135,38 @@ export default async function HistorialDetallePage({
     ? new Date(inicioDelDiaArgentinaUTC(historial.fecha_fin).getTime() + 86_400_000)
     : null;
 
-  let logsQuery = supabase
-    .from("workout_logs")
-    .select("exercise_definition_id, peso, reps, rir, lastre, segundos, lado, tipo_serie, created_at")
-    .eq("user_id", user.id)
-    .in("exercise_definition_id", exerciseIds)
-    .gte("created_at", desde.toISOString())
-    .order("created_at", { ascending: true });
-
-  if (hasta) {
-    logsQuery = logsQuery.lt("created_at", hasta.toISOString());
+  // De a páginas: la base corta cada consulta en 1000 filas y, ordenando de lo viejo a lo nuevo, en una rutina de
+  // varias semanas se perdían justo las series más recientes.
+  const logs: { exercise_definition_id: number | null; peso: number | null; reps: number | null; rir: number | null; lastre: number | null; segundos: number | null; lado: Lado | null; tipo_serie: "normal" | "dropset" | "drop"; created_at: string; dia: string | null }[] = [];
+  for (let pagina = 0; exerciseIds.length && pagina < 20; pagina++) {
+    let consulta = supabase
+      .from("workout_logs")
+      .select("exercise_definition_id, peso, reps, rir, lastre, segundos, lado, tipo_serie, created_at, dia")
+      .eq("user_id", user.id)
+      .in("exercise_definition_id", exerciseIds)
+      .gte("created_at", desde.toISOString())
+      .order("created_at", { ascending: true })
+      .order("id", { ascending: true })
+      .range(pagina * 1000, pagina * 1000 + 999);
+    if (hasta) consulta = consulta.lt("created_at", hasta.toISOString());
+    const { data } = await consulta;
+    logs.push(...(data ?? []));
+    if (!data || data.length < 1000) break;
   }
 
-  const { data: logs } = exerciseIds.length
-    ? await logsQuery
-    : { data: [] as { exercise_definition_id: number | null; peso: number | null; reps: number | null; rir: number | null; lastre: number | null; segundos: number | null; lado: Lado | null; tipo_serie: "normal" | "dropset" | "drop"; created_at: string }[] };
+  // Una alternativa aparece (debajo de su ejercicio) solo en los días en que se anotó algo en ella.
+  const nombreAlternativa = new Map((alternativas ?? []).map((a) => [a.id as number, a.nombre as string]));
+  for (const [dia, lista] of ejerciciosPorDia) {
+    for (let i = lista.length - 1; i >= 0; i--) {
+      const alt = lista[i].alternativaId;
+      if (alt !== null && !lista.some((e) => e.id === alt) && logs.some((l) => l.exercise_definition_id === alt && l.dia === dia)) {
+        lista.splice(i + 1, 0, { id: alt, nombre: `${nombreAlternativa.get(alt) ?? "Alternativa"} (alternativa)`, series_reps: null, alternativaId: null });
+      }
+    }
+  }
 
   const logsPorEjercicio = new Map<number, typeof logs>();
-  for (const log of logs ?? []) {
+  for (const log of logs) {
     if (log.exercise_definition_id === null) continue;
     const lista = logsPorEjercicio.get(log.exercise_definition_id) ?? [];
     lista.push(log);
