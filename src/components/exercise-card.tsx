@@ -2,7 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useEffect, useState, useRef } from "react";
-import { borrarSet, editarSet, registrarSets } from "@/app/entrenamiento/actions";
+import { borrarSet, editarSet } from "@/app/entrenamiento/actions";
 import { DescansoTimer } from "./descanso-timer";
 import type { Lado } from "@/lib/descanso";
 import { prepararAlertas } from "@/lib/sonido";
@@ -19,6 +19,9 @@ import { ContadorCamara, type ResultadoCamara } from "./contador-camara";
 import { parsearSeriesReps } from "@/lib/parsear-series-reps";
 import { leerPreferencia } from "@/lib/voz";
 import { conConexion } from "@/lib/accion-segura";
+import { creadoEnDeIdLocal, editarEnCola, encolar, leerCola, quitarDeLaCola, sePuedeTocar } from "@/lib/cola-series";
+import { BotonBorrar } from "./boton-borrar";
+import type { SesionAnterior } from "./entrenamiento-dia-cliente";
 
 type WorkoutLog = {
   id: number;
@@ -31,6 +34,7 @@ type WorkoutLog = {
   tipo_serie: TipoSerie;
   drop_de: number | null;
   created_at: string;
+  pendiente?: boolean; // todavía en la cola del teléfono
 };
 
 type ExerciseAlternativa = {
@@ -55,6 +59,7 @@ type Exercise = {
   series_reps: string | null;
   alternativa: ExerciseAlternativa | null;
   sugerencia?: Sugerencia | null;
+  anteriores?: SesionAnterior | null;
   modalidad?: ModalidadCarga;
 };
 
@@ -106,6 +111,7 @@ export function ExerciseCard({
   sesion,
   camara = false,
   avanzado = false,
+  userId,
 }: {
   exercise: Exercise;
   dia: string;
@@ -117,6 +123,7 @@ export function ExerciseCard({
   // Prototipo: botón para contar repeticiones con la cámara (solo cuentas de prototipos).
   camara?: boolean;
   avanzado?: boolean;
+  userId?: string; // necesario para guardar series (solo en la sesión de entrenamiento)
 }) {
   const router = useRouter();
   const [setActivo, setSetActivo] = useState(emptyRow);
@@ -128,7 +135,10 @@ export function ExerciseCard({
   const [mostrarComoHacerlo, setMostrarComoHacerlo] = useState(false);
   const [mostrarAlternativa, setMostrarAlternativa] = useState(false);
   const [modoElegido, setModoElegido] = useState<"normal" | "dropset" | null>(null);
-  const [cerradoId, setCerradoId] = useState<number | null>(null);
+  // El drop set cerrado a mano se recuerda por momento y no por id: el id cambia cuando la serie llega a la base.
+  const [cerradoMs, setCerradoMs] = useState<number | null>(null);
+  const cerradoId = cerradoMs === null ? null : (logsDeHoy.find((l) => Date.parse(l.created_at) === cerradoMs)?.id ?? null);
+  const ultimoRegistroRef = useRef(0);
   const [ahora, setAhora] = useState(0);
   const [camaraAbierta, setCamaraAbierta] = useState(false);
   const [rirEstimado, setRirEstimado] = useState(false);
@@ -179,6 +189,28 @@ export function ExerciseCard({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pendiente?.padreId, pendiente?.numero]);
 
+  // La serie "espejo" de la última vez (la 2.ª de hoy con la 2.ª de aquella) y el peso que viene ya cargado: el de
+  // la serie anterior de hoy o, en la primera, el de la última vez. Las repeticiones las pone la persona.
+  const hechasHoy = logsDeHoy.filter((l) => l.tipo_serie !== "drop").length;
+  const previas = exercise.anteriores?.series ?? [];
+  const espejo = previas.length ? previas[Math.min(hechasHoy, previas.length - 1)] : null;
+  const pesoDeHoy = [...logsDeHoy].reverse().find((l) => l.tipo_serie !== "drop" && l.peso != null)?.peso ?? null;
+  const pesoInicial = modalidad === "con_peso" ? (pesoDeHoy ?? espejo?.peso ?? null) : null;
+
+  useEffect(() => {
+    if (!activo || pendiente || pesoInicial === null) return;
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setSetActivo((r) => (vacio(r) ? { ...r, peso: String(pesoInicial).replace(".", ",") } : r));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activo, logsDeHoy.length]);
+
+  const texto = (n: number | null | undefined) => (n == null ? "" : String(n).replace(".", ","));
+  function repetirLaVezPasada() {
+    if (!espejo) return;
+    setError(null);
+    setSetActivo({ peso: texto(espejo.peso), reps: texto(espejo.reps), rir: "", lastre: texto(espejo.lastre), segundos: texto(espejo.segundos) });
+  }
+
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     if (abrirSola) setCamaraAbierta(true);
@@ -186,45 +218,45 @@ export function ExerciseCard({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activo]);
 
-  async function registrarSetDeSesion() {
-    if (!sesion) return;
+  function registrarSetDeSesion() {
+    if (!sesion || !userId) return;
     if (vacio(setActivo)) return;
+    // El peso viene cargado solo: sin repeticiones sería una serie vacía guardada por un toque de más.
+    if (modalidad !== "tiempo" && !setActivo.reps && !setActivo.rir) {
+      setError("Cargá las repeticiones.");
+      return;
+    }
+    if (Date.now() - ultimoRegistroRef.current < 800) return; // doble toque
+    ultimoRegistroRef.current = Date.now();
 
     prepararAlertas();
-    setSaving(true);
     setError(null);
 
     const tipo: TipoSerie = pendiente ? "drop" : conDropset && modo === "dropset" ? "dropset" : "normal";
 
-    const result = await conConexion(() => registrarSets(
-      exercise.id,
-      [
-        {
-          peso: modalidad === "con_peso" && setActivo.peso ? aNumero(setActivo.peso) : null,
-          reps: setActivo.reps ? Number(setActivo.reps) : null,
-          lastre: modalidad === "peso_corporal" && setActivo.lastre ? aNumero(setActivo.lastre) : null,
-          segundos: modalidad === "tiempo" && setActivo.segundos ? Number(setActivo.segundos) : null,
-          // Una bajada es siempre al fallo: no se pregunta el RIR.
-          rir: tipo === "drop" ? 0 : setActivo.rir ? Number(setActivo.rir) : null,
-          lado: sesion.lado,
-          tipo,
-          dropDe: pendiente?.padreId ?? null,
-        },
-      ],
-      dia
-    ));
-    setSaving(false);
-
-    if (result.error) {
-      setError(result.error);
-      return;
-    }
+    // Se anota en el teléfono y aparece al instante; SincronizadorSeries la envía (ya, o cuando vuelva la señal).
+    encolar({
+      userId,
+      exerciseId: exercise.id,
+      dia,
+      nombre: exercise.nombre,
+      set: {
+        peso: modalidad === "con_peso" && setActivo.peso ? aNumero(setActivo.peso) : null,
+        reps: setActivo.reps ? Number(setActivo.reps) : null,
+        lastre: modalidad === "peso_corporal" && setActivo.lastre ? aNumero(setActivo.lastre) : null,
+        segundos: modalidad === "tiempo" && setActivo.segundos ? Number(setActivo.segundos) : null,
+        // Una bajada es siempre al fallo: no se pregunta el RIR.
+        rir: tipo === "drop" ? 0 : setActivo.rir ? Number(setActivo.rir) : null,
+        lado: sesion.lado,
+        tipo,
+        dropDe: pendiente?.padreId ?? null,
+      },
+    });
 
     setSetActivo(emptyRow);
     setRirEstimado(false);
     setJustSaved(true);
     setTimeout(() => setJustSaved(false), 1800);
-    router.refresh();
     // Sin descanso entre tramos de un mismo drop set; el descanso real
     // arranca al terminar la última bajada prevista.
     const quedanBajadas =
@@ -244,9 +276,23 @@ export function ExerciseCard({
   }
 
   async function guardarEdicion(logId: number) {
-    setSaving(true);
     setError(null);
 
+    // Serie que todavía no llegó a la base: se corrige en la cola.
+    if (logId < 0) {
+      const cambios = {
+        peso: modalidad === "con_peso" && editRow.peso ? aNumero(editRow.peso) : null,
+        reps: editRow.reps ? Number(editRow.reps) : null,
+        rir: editRow.rir ? Number(editRow.rir) : null,
+        ...(modalidad === "peso_corporal" ? { lastre: editRow.lastre ? aNumero(editRow.lastre) : null } : {}),
+        ...(modalidad === "tiempo" ? { segundos: editRow.segundos ? Number(editRow.segundos) : null } : {}),
+      };
+      if (editarEnCola(creadoEnDeIdLocal(logId), cambios)) setEditingId(null);
+      else setError("Se está enviando: probá de nuevo en unos segundos.");
+      return;
+    }
+
+    setSaving(true);
     const result = await conConexion(() => editarSet(logId, {
       peso: modalidad === "con_peso" && editRow.peso ? aNumero(editRow.peso) : null,
       reps: editRow.reps ? Number(editRow.reps) : null,
@@ -267,8 +313,18 @@ export function ExerciseCard({
   }
 
   async function eliminar(logId: number) {
-    setSaving(true);
     setError(null);
+    if (logId < 0) {
+      const momento = creadoEnDeIdLocal(logId);
+      if (!sePuedeTocar(momento)) {
+        setError("Se está enviando: probá de nuevo en unos segundos.");
+        return;
+      }
+      // Si era la principal de un drop set, sus bajadas sin enviar se van con ella.
+      quitarDeLaCola([momento, ...leerCola().filter((p) => p.set.dropDe === logId).map((p) => p.creadoEn)]);
+      return;
+    }
+    setSaving(true);
     const result = await conConexion(() => borrarSet(logId));
     setSaving(false);
 
@@ -455,14 +511,21 @@ export function ExerciseCard({
 
       {sesion && (
         <>
-          {exercise.sugerencia && (
-            <div className="mt-3 rounded-md border border-sky-500/30 bg-sky-500/10 p-3">
-              <p className="text-xs text-sky-300">
-                Última vez: {exercise.sugerencia.pesoAnterior}kg × {exercise.sugerencia.repsAnterior}
-                {exercise.sugerencia.pesoSugerido !== null && (
-                  <> — sugerencia orientativa hoy: ~{exercise.sugerencia.pesoSugerido}kg</>
-                )}
-              </p>
+          {(exercise.sugerencia || exercise.anteriores) && (
+            <div className="mt-3 rounded-md border border-sky-500/30 bg-sky-500/10 p-3 text-xs text-sky-300">
+              {exercise.anteriores ? (
+                <p>
+                  La vez pasada ({exercise.anteriores.fecha.slice(8, 10)}/{exercise.anteriores.fecha.slice(5, 7)}):{" "}
+                  {exercise.anteriores.series.map((serie) => textoSerie(modalidad, serie)).join(" · ")}
+                </p>
+              ) : (
+                <p>
+                  Última vez: {exercise.sugerencia!.pesoAnterior}kg × {exercise.sugerencia!.repsAnterior}
+                </p>
+              )}
+              {exercise.sugerencia && exercise.sugerencia.pesoSugerido !== null && (
+                <p className="mt-0.5 text-sky-300/80">Sugerencia orientativa hoy: ~{exercise.sugerencia.pesoSugerido}kg</p>
+              )}
             </div>
           )}
           {logsDeHoy.length > 0 && (
@@ -472,7 +535,7 @@ export function ExerciseCard({
                 const numeroSerie = logsDeHoy.slice(0, indice + 1).filter((l) => l.tipo_serie !== "drop").length;
                 const etiquetaSerie =
                   log.tipo_serie === "drop"
-                    ? `↳ Bajada ${logsDeHoy.filter((l) => l.drop_de === log.drop_de && l.id <= log.id).length}`
+                    ? `↳ Bajada ${logsDeHoy.slice(0, indice + 1).filter((l) => l.tipo_serie === "drop" && l.drop_de === log.drop_de).length}`
                     : log.tipo_serie === "dropset"
                       ? `Serie ${numeroSerie} · drop set`
                       : conDropset
@@ -548,18 +611,13 @@ export function ExerciseCard({
                       {log.lado && (
                         <span className="text-gray-500"> · {labelLado(log.lado)}</span>
                       )}
+                      {log.pendiente && <span className="text-amber-300"> · por enviar</span>}
                     </span>
                     <span className="flex gap-3 text-xs">
                       <button onClick={() => empezarEdicion(log)} className="text-gray-400 underline">
                         Editar
                       </button>
-                      <button
-                        disabled={saving}
-                        onClick={() => eliminar(log.id)}
-                        className="text-red-400 underline disabled:opacity-50"
-                      >
-                        Borrar
-                      </button>
+                      <BotonBorrar disabled={saving} onConfirmar={() => eliminar(log.id)} />
                     </span>
                   </div>
                 );
@@ -625,7 +683,10 @@ export function ExerciseCard({
                     <button
                       type="button"
                       onClick={() => {
-                        setCerradoId(logsDeHoy[logsDeHoy.length - 1]?.id ?? null);
+                        {
+                          const u = logsDeHoy[logsDeHoy.length - 1];
+                          setCerradoMs(u ? Date.parse(u.created_at) : null);
+                        }
                         sesion.onSetGuardado();
                       }}
                       className="self-start text-xs text-gray-400 underline"
@@ -633,6 +694,11 @@ export function ExerciseCard({
                       Terminar drop set
                     </button>
                   </div>
+                )}
+                {espejo && !pendiente && (
+                  <button type="button" onClick={repetirLaVezPasada} className="self-start rounded-full border border-sky-500/50 px-3 py-1.5 text-xs text-sky-300">
+                    ↻ Repetir: {textoSerie(modalidad, espejo)}
+                  </button>
                 )}
                 <div className="flex items-end gap-2">
                   {modalidad === "tiempo" ? (

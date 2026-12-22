@@ -25,6 +25,10 @@ const CACHE_INMUTABLE = "public, max-age=31536000, immutable";
 const CACHE_ICONOS = "public, max-age=86400, stale-while-revalidate=604800";
 
 const nextConfig: NextConfig = {
+  // Velocidad: una pantalla visitada hace menos de 30 s se muestra al instante al volver (cambiar entre pestañas de la
+  // barra de abajo) sin pedirla otra vez. Toda acción que guarda datos llama a revalidatePath("/", "layout"), que
+  // descarta esta memoria, así nunca se ve algo viejo después de guardar.
+  experimental: { staleTimes: { dynamic: 30 } },
   async headers() {
     return [
       { source: "/:path*", headers: encabezadosDeSeguridad },

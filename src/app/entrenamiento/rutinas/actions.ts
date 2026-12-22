@@ -1,5 +1,7 @@
 "use server";
 
+import { revalidatePath } from "next/cache";
+
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 
@@ -51,5 +53,6 @@ export async function borrarRutinaCreada(routineId: number) {
     return { error: "No se pudo borrar la rutina. Probá de nuevo en unos segundos." };
   }
 
+  revalidatePath("/", "layout");
   return { ok: true };
 }

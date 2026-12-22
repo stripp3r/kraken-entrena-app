@@ -1,11 +1,13 @@
 "use client";
 
 import { useEffect } from "react";
+import { avisarError } from "@/lib/avisar-error";
 
 // Pantalla de respaldo si una página falla: en vez del cartel en inglés de "Application error", explica qué hacer.
 export default function ErrorDePantalla({ error, retry }: { error: Error & { digest?: string }; retry: () => void }) {
   useEffect(() => {
     console.error(error);
+    avisarError(error, error.digest ? `código ${error.digest}` : undefined);
   }, [error]);
 
   return (

@@ -416,3 +416,11 @@ Pedido del coach (referencias: reels de @arshman y @ingenia.ai con análisis de 
 - Pantallas `loading.tsx`, `error.tsx` (usa `retry`, no `reset`), `global-error.tsx`, `not-found.tsx`. La pantalla queda encendida durante el entrenamiento (`lib/pantalla-encendida.ts`).
 - `public/sw.js` v2: no guarda otros dominios (respuestas opacas inflan el espacio), API, auth, compras, coach ni errores; tope de 160 entradas; la pantalla de ingreso borra el cache (`components/limpiar-cache.tsx`). Probado con un simulador en Node, no en un teléfono.
 - PENDIENTE (preguntar al coach): actualizar Next.js (16.4.1 tiene avisos de seguridad) y `follow-redirects`.
+
+## Guardado sin señal, velocidad y avisos de error (2026-12-21)
+- **Las series NO se guardan llamando a `registrarSets` desde la pantalla**: se anotan en `lib/cola-series.ts` (localStorage, por usuario) y `SincronizadorSeries` (en el layout) las envía; aparecen al instante con "por enviar". Cada serie lleva `creadoEn`: el servidor la fecha con eso y no la duplica si ya había llegado (sin migración: compara `created_at`). Antigüedad máxima 14 días. Id local = `-Date.parse(creadoEn)` (negativo): editar/borrar de una serie pendiente va contra la cola. Si se agrega otra forma de cargar series, que pase por `encolar`.
+- **Entrenamiento:** el peso viene cargado (serie anterior de hoy o "espejo" de la última vez), botón "Repetir", todas las series de la última vez, y sin repeticiones no se guarda. Borrar (series, mediciones, cardio, fotos) pide segundo toque (`BotonBorrar`).
+- **Velocidad:** `experimental.staleTimes.dynamic = 30`. **Toda Server Action nueva que guarde datos tiene que llamar a `revalidatePath("/", "layout")`**, si no se ve información vieja hasta 30 s.
+- **Errores de clientes:** `VigiaDeErrores` y `error.tsx` mandan email al coach (`errores/actions.ts`, máximo 5 por día; usa `COACH_EMAIL`/`RESEND_API_KEY`).
+- Next.js 16.4.6 (sin avisos en `npm audit`). El día que toca se resalta en `/entrenamiento/dias`.
+- Probado con simulador (cola y servidor) y en el navegador con datos de mentira; falta probar en un teléfono con sesión real.

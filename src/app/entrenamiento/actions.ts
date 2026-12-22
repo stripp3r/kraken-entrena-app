@@ -1,7 +1,9 @@
 "use server";
 
+import { revalidatePath } from "next/cache";
+
 import { createClient } from "@/lib/supabase/server";
-import { hoyISO, inicioDelDiaArgentinaUTC } from "@/lib/fecha";
+import { fechaISO, hoyISO, inicioDelDiaArgentinaUTC } from "@/lib/fecha";
 import { rutinaIncluidaEnPlan } from "@/lib/premium";
 import { ladoOpuesto, ladoPendiente } from "@/lib/lado-pendiente";
 import type { TipoSerie } from "@/lib/dropset";
@@ -36,7 +38,13 @@ async function idDeEjercicioVigente(supabase: Awaited<ReturnType<typeof createCl
   return data ? id : vigente;
 }
 
-export async function registrarSets(exerciseDefinitionIdRecibido: number, sets: SetInput[], dia?: string) {
+// `meta`: series que vienen de la cola del teléfono (lib/cola-series.ts). `creadoEn` es cuándo se cargó de verdad.
+export async function registrarSets(
+  exerciseDefinitionIdRecibido: number,
+  sets: SetInput[],
+  dia?: string,
+  meta?: { creadoEn: string; userId: string; dropDeCreadoEn?: string }
+) {
   const supabase = await createClient();
 
   const {
@@ -44,10 +52,48 @@ export async function registrarSets(exerciseDefinitionIdRecibido: number, sets: 
   } = await supabase.auth.getUser();
 
   if (!user) {
-    return { error: "Tenés que iniciar sesión de nuevo." };
+    return { error: "Tenés que iniciar sesión de nuevo.", sinSesion: true as const };
   }
 
   const exerciseDefinitionId = await idDeEjercicioVigente(supabase, exerciseDefinitionIdRecibido);
+
+  let creadoEn: string | null = null;
+  if (meta) {
+    // En un teléfono compartido, lo que quedó pendiente de otra persona no se guarda en esta cuenta.
+    if (meta.userId !== user.id) return { error: "Esa serie es de otra cuenta." };
+    const t = Date.parse(meta.creadoEn);
+    const ahora = Date.now();
+    if (!Number.isFinite(t) || t < ahora - 14 * 86400_000 || t > ahora + 2 * 86400_000) {
+      return { error: "Esa serie es de hace demasiado tiempo (o el reloj del teléfono está mal)." };
+    }
+    creadoEn = new Date(t).toISOString();
+    // ¿Ya había llegado en un intento anterior cuya respuesta se perdió? Entonces no se duplica.
+    const { data: yaEsta, error: errorYa } = await supabase
+      .from("workout_logs")
+      .select("id")
+      .eq("user_id", user.id)
+      .eq("exercise_definition_id", exerciseDefinitionId)
+      .eq("created_at", creadoEn)
+      .limit(1);
+    if (errorYa) return { error: errorYa.message };
+    if (yaEsta?.length) {
+      revalidatePath("/", "layout");
+      return { ok: true };
+    }
+
+    // Bajada cuya serie principal también se cargó sin señal.
+    if (meta.dropDeCreadoEn && sets.length === 1 && sets[0].tipo === "drop" && sets[0].dropDe == null) {
+      const { data: principal } = await supabase
+        .from("workout_logs")
+        .select("id")
+        .eq("user_id", user.id)
+        .eq("exercise_definition_id", exerciseDefinitionId)
+        .eq("created_at", new Date(meta.dropDeCreadoEn).toISOString())
+        .limit(1);
+      if (!principal?.length) return { error: "No encontramos la serie principal de ese drop set." };
+      sets = [{ ...sets[0], dropDe: principal[0].id }];
+    }
+  }
 
   // El lado de un set unilateral NO se toma del que manda el cliente: se
   // asigna acá, contando lo ya registrado hoy para este ejercicio (mismo
@@ -57,12 +103,15 @@ export async function registrarSets(exerciseDefinitionIdRecibido: number, sets: 
   // igual queda siempre alternando derecho/izquierdo, sin duplicar un lado.
   let proximoLado: ReturnType<typeof ladoPendiente> | null = null;
   if (sets.some((s) => s.lado)) {
-    const { data: previos, error: errorPrevios } = await supabase
+    // El "hoy" es el día en que se cargó la serie (puede enviarse más tarde).
+    let consulta = supabase
       .from("workout_logs")
       .select("lado")
       .eq("user_id", user.id)
       .eq("exercise_definition_id", exerciseDefinitionId)
-      .gte("created_at", inicioDelDiaArgentinaUTC().toISOString());
+      .gte("created_at", inicioDelDiaArgentinaUTC(creadoEn ? fechaISO(new Date(creadoEn)) : undefined).toISOString());
+    if (creadoEn) consulta = consulta.lt("created_at", creadoEn);
+    const { data: previos, error: errorPrevios } = await consulta;
 
     if (errorPrevios) {
       return { error: errorPrevios.message };
@@ -120,6 +169,7 @@ export async function registrarSets(exerciseDefinitionIdRecibido: number, sets: 
         rir: s.rir,
         lado,
         dia: dia ?? null,
+        ...(creadoEn ? { created_at: creadoEn } : {}),
         ...(modalidad === "peso_corporal"
           ? { lastre: s.lastre ?? null, peso_corporal_ref: pesoCorporal }
           : modalidad === "tiempo"
@@ -141,6 +191,7 @@ export async function registrarSets(exerciseDefinitionIdRecibido: number, sets: 
     return { error: error.message };
   }
 
+  revalidatePath("/", "layout");
   return { ok: true };
 }
 
@@ -233,6 +284,7 @@ export async function editarSet(logId: number, set: SetInput) {
     return { error: error.message };
   }
 
+  revalidatePath("/", "layout");
   return { ok: true };
 }
 
@@ -261,6 +313,7 @@ export async function finalizarEntrenamientoDia(dia: string, routineId: number |
     return { error: error.message };
   }
 
+  revalidatePath("/", "layout");
   return { ok: true };
 }
 
@@ -287,6 +340,7 @@ export async function cambiarRutinaActiva(routineId: number) {
     .single();
 
   if (profile?.routine_id === routineId) {
+    revalidatePath("/", "layout");
     return { ok: true };
   }
 
@@ -349,6 +403,7 @@ export async function cambiarRutinaActiva(routineId: number) {
     return { error: perfilError.message };
   }
 
+  revalidatePath("/", "layout");
   return { ok: true };
 }
 
@@ -373,5 +428,6 @@ export async function borrarSet(logId: number) {
     return { error: error.message };
   }
 
+  revalidatePath("/", "layout");
   return { ok: true };
 }

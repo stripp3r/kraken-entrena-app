@@ -3,6 +3,8 @@ import { Bebas_Neue, Inter } from "next/font/google";
 import "./globals.css";
 import { RegisterServiceWorker } from "./register-sw";
 import { BottomNav } from "@/components/bottom-nav";
+import { SincronizadorSeries } from "@/components/sincronizador-series";
+import { VigiaDeErrores } from "@/components/vigia-de-errores";
 import { TrialBanner } from "@/components/trial-banner";
 import { OrientationGuard } from "@/components/orientation-guard";
 import { FranjaLegal } from "@/components/franja-legal";
@@ -87,6 +89,8 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
         {diasTrial != null && <TrialBanner dias={diasTrial} />}
         {children}
         <BottomNav genero={genero} />
+        {user && <SincronizadorSeries userId={user.id} />}
+        {user && <VigiaDeErrores />}
         {avisoPrecio && <AvisoPrecioModal aviso={avisoPrecio} />}
         <RegisterServiceWorker />
       </body>

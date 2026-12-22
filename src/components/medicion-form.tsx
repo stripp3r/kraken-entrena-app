@@ -11,6 +11,7 @@ import {
 import { hoyISO } from "@/lib/fecha";
 import { aNumero, limpiarDecimal } from "@/lib/numero";
 import { conConexion } from "@/lib/accion-segura";
+import { BotonBorrar } from "./boton-borrar";
 
 type Medicion = MedicionInput & { id: number };
 
@@ -211,13 +212,7 @@ export function MedicionForm({ historial }: { historial: Medicion[] }) {
                     >
                       Editar
                     </button>
-                    <button
-                      disabled={saving}
-                      onClick={() => eliminar(m.id)}
-                      className="text-red-400 underline disabled:opacity-50"
-                    >
-                      Borrar
-                    </button>
+                    <BotonBorrar disabled={saving} onConfirmar={() => eliminar(m.id)} />
                   </span>
                 </div>
               )

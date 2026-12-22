@@ -1,5 +1,7 @@
 "use server";
 
+import { revalidatePath } from "next/cache";
+
 import { createClient } from "@/lib/supabase/server";
 import { estimarCalorias } from "@/lib/cardio";
 
@@ -50,6 +52,7 @@ export async function registrarCardio(input: {
     return { error: error.message };
   }
 
+  revalidatePath("/", "layout");
   return { ok: true };
 }
 
@@ -73,5 +76,6 @@ export async function borrarCardio(id: number) {
     return { error: error.message };
   }
 
+  revalidatePath("/", "layout");
   return { ok: true };
 }

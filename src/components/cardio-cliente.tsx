@@ -7,6 +7,7 @@ import { registrarCardio, borrarCardio } from "@/app/entrenamiento/cardio/action
 import { SelectNativo } from "@/components/select-nativo";
 import { aNumero, limpiarDecimal } from "@/lib/numero";
 import { conConexion } from "@/lib/accion-segura";
+import { BotonBorrar } from "./boton-borrar";
 
 type Sesion = {
   id: number;
@@ -164,13 +165,7 @@ export function CardioCliente({
                     : ""}
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={() => borrar(s.id)}
-                className="text-xs text-gray-500 underline"
-              >
-                Borrar
-              </button>
+              <BotonBorrar onConfirmar={() => borrar(s.id)} className="text-xs" />
             </div>
           ))}
         </div>

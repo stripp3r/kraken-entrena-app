@@ -1,5 +1,7 @@
 "use server";
 
+import { revalidatePath } from "next/cache";
+
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { cambiarRutinaActiva } from "@/app/entrenamiento/actions";
@@ -175,10 +177,12 @@ export async function guardarRutinaCreada(
     const resultadoActivar = await cambiarRutinaActiva(routineId);
     if (resultadoActivar.error) {
       console.error("[crear-rutina] rutina guardada pero no se pudo activar", routineId, resultadoActivar.error);
+      revalidatePath("/", "layout");
       return { ok: true, routineId, activada: false };
     }
   }
 
+  revalidatePath("/", "layout");
   return { ok: true, routineId, activada: activar };
 }
 
@@ -299,9 +303,11 @@ export async function actualizarRutinaCreada(
     const resultadoActivar = await cambiarRutinaActiva(routineId);
     if (resultadoActivar.error) {
       console.error("[crear-rutina] rutina editada pero no se pudo activar", routineId, resultadoActivar.error);
+      revalidatePath("/", "layout");
       return { ok: true, routineId, activada: false };
     }
   }
 
+  revalidatePath("/", "layout");
   return { ok: true, routineId, activada: activar };
 }

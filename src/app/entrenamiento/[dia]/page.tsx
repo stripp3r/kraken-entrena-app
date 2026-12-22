@@ -3,7 +3,7 @@ import { notFound, redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { EntrenamientoDiaCliente } from "@/components/entrenamiento-dia-cliente";
 import { BackLink } from "@/components/back-link";
-import { hoyISO, inicioDelDiaArgentinaUTC } from "@/lib/fecha";
+import { fechaISO, hoyISO, inicioDelDiaArgentinaUTC } from "@/lib/fecha";
 import { ultimoTopSet, pesoSugerido } from "@/lib/analytics";
 import { dentroDeVentanas, inicioMasAntiguo, ventanasDeRutina } from "@/lib/periodos-rutina";
 import { modalidadValida } from "@/lib/carga";
@@ -138,7 +138,7 @@ export default async function DiaEntrenamientoPage({
       ? (() => {
           let query = supabase
             .from("workout_logs")
-            .select("exercise_definition_id, peso, reps, created_at, dia")
+            .select("exercise_definition_id, peso, reps, rir, lastre, segundos, created_at, dia")
             .eq("user_id", user.id)
             .in("exercise_definition_id", exerciseIds)
             // Las bajadas de un drop set no entran a la sugerencia de peso.
@@ -155,6 +155,9 @@ export default async function DiaEntrenamientoPage({
             exercise_definition_id: number | null;
             peso: number | null;
             reps: number | null;
+            rir: number | null;
+            lastre: number | null;
+            segundos: number | null;
             created_at: string;
             dia: string | null;
           }[],
@@ -165,7 +168,21 @@ export default async function DiaEntrenamientoPage({
     number,
     { pesoAnterior: number; repsAnterior: number; pesoSugerido: number | null }
   >();
+  const anterioresPorEjercicio = new Map<number, { fecha: string; series: { peso: number | null; reps: number | null; rir: number | null; lastre: number | null; segundos: number | null }[] }>();
   for (const ex of exercises) {
+    // Todas las series de la última vez (mismo criterio de día y períodos que la sugerencia).
+    const previas = (logsPrevios ?? []).filter((l) => l.exercise_definition_id === ex.id && l.dia === dia && dentroDeVentanas(l.created_at, ventanasRutina));
+    const ultima = previas[previas.length - 1];
+    if (ultima) {
+      const fecha = fechaISO(new Date(ultima.created_at));
+      anterioresPorEjercicio.set(ex.id, {
+        fecha,
+        series: previas
+          .filter((l) => fechaISO(new Date(l.created_at)) === fecha)
+          .map((l) => ({ peso: l.peso, reps: l.reps, rir: l.rir, lastre: l.lastre, segundos: l.segundos })),
+      });
+    }
+
     // La sugerencia de peso de hoy sale solo de sets cargados en ESTE
     // mismo día, aunque el ejercicio se repita en otro día de la rutina
     // -- el descanso previo a cada sesión es distinto según el día, así
@@ -205,6 +222,7 @@ export default async function DiaEntrenamientoPage({
           <EntrenamientoDiaCliente
             dia={dia}
             routineId={profile.routine_id}
+            userId={user.id}
             finalizadoHoy={Boolean(finalizacion)}
             camara
             avanzado={esUsuarioDePrototipos(user.email)}
@@ -221,6 +239,7 @@ export default async function DiaEntrenamientoPage({
               modalidad: ex.modalidad,
               sugerencia: sugerenciaPorEjercicio.get(ex.id) ?? null,
               bloque: ex.bloque,
+              anteriores: anterioresPorEjercicio.get(ex.id) ?? null,
             }))}
             logsPorEjercicio={Object.fromEntries(
               exercises.map((ex) => [

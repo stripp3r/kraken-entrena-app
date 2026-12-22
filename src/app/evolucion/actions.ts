@@ -1,5 +1,7 @@
 "use server";
 
+import { revalidatePath } from "next/cache";
+
 import { createClient } from "@/lib/supabase/server";
 import { tieneConsentimientoSalud } from "@/lib/consentimiento-salud";
 
@@ -46,6 +48,7 @@ export async function subirFotoProgreso(formData: FormData) {
     return { error: error.message };
   }
 
+  revalidatePath("/", "layout");
   return { ok: true };
 }
 
@@ -72,5 +75,6 @@ export async function borrarFotoProgreso(id: number, storagePath: string) {
     return { error: error.message };
   }
 
+  revalidatePath("/", "layout");
   return { ok: true };
 }

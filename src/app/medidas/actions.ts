@@ -1,5 +1,7 @@
 "use server";
 
+import { revalidatePath } from "next/cache";
+
 import { createClient } from "@/lib/supabase/server";
 import { tieneConsentimientoSalud } from "@/lib/consentimiento-salud";
 
@@ -42,6 +44,7 @@ export async function guardarMedicion(medicion: MedicionInput) {
     return { error: error.message };
   }
 
+  revalidatePath("/", "layout");
   return { ok: true };
 }
 
@@ -66,6 +69,7 @@ export async function editarMedicion(id: number, medicion: MedicionInput) {
     return { error: error.message };
   }
 
+  revalidatePath("/", "layout");
   return { ok: true };
 }
 
@@ -90,5 +94,6 @@ export async function borrarMedicion(id: number) {
     return { error: error.message };
   }
 
+  revalidatePath("/", "layout");
   return { ok: true };
 }

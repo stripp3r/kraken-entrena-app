@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useState, useMemo } from "react";
 import { ExerciseCard } from "./exercise-card";
 import { finalizarEntrenamientoDia } from "@/app/entrenamiento/actions";
 import { segundosEntreLados, segundosEntreSeries, type Lado, type TipoEsfuerzo } from "@/lib/descanso";
@@ -15,6 +15,8 @@ import { liberarLandmarker, precargarLandmarker } from "@/lib/pose/landmarker-ca
 import { agruparBloques, transicionBloque, type InfoBloque } from "@/lib/bloques";
 import { conConexion } from "@/lib/accion-segura";
 import { usePantallaEncendida } from "@/lib/pantalla-encendida";
+import { idLocalDe, quitarDeLaCola, useColaSeries } from "@/lib/cola-series";
+import { fechaISO } from "@/lib/fecha";
 
 const OBJETIVO_SERIES_DEFAULT = 3;
 
@@ -47,12 +49,18 @@ type WorkoutLog = {
   tipo_serie: TipoSerie;
   drop_de: number | null;
   created_at: string;
+  pendiente?: boolean;
 };
 
 export type Sugerencia = {
   pesoAnterior: number;
   repsAnterior: number;
   pesoSugerido: number | null;
+};
+
+export type SesionAnterior = {
+  fecha: string;
+  series: { peso: number | null; reps: number | null; rir: number | null; lastre: number | null; segundos: number | null }[];
 };
 
 export type ExerciseFull = {
@@ -69,6 +77,7 @@ export type ExerciseFull = {
   sugerencia: Sugerencia | null;
   // Biserie (migración 113): este ejercicio se hace seguido de los otros del mismo bloque.
   bloque?: InfoBloque | null;
+  anteriores?: SesionAnterior | null; // las series de la última vez que se hizo en este día
 };
 
 function contarSeriesCompletas(ex: ExerciseFull, logs: WorkoutLog[]): number {
@@ -89,7 +98,8 @@ export function EntrenamientoDiaCliente({
   routineId,
   finalizadoHoy,
   exercises,
-  logsPorEjercicio,
+  logsPorEjercicio: logsDeLaBase,
+  userId,
   camara = false,
   avanzado = false,
 }: {
@@ -98,6 +108,7 @@ export function EntrenamientoDiaCliente({
   finalizadoHoy: boolean;
   exercises: ExerciseFull[];
   logsPorEjercicio: Record<number, WorkoutLog[]>;
+  userId: string;
   camara?: boolean;
   // Funciones en prueba (dictado por voz, guardado de series para ajustar el conteo, precarga del modelo):
   // solo cuentas de prototipos.
@@ -121,6 +132,47 @@ export function EntrenamientoDiaCliente({
   const [mostrarConfirmacion, setMostrarConfirmacion] = useState(false);
   const [errorFinalizar, setErrorFinalizar] = useState<string | null>(null);
   usePantallaEncendida(sesionActiva);
+
+  // Lo de la base más lo que todavía está en la cola del teléfono: una serie aparece apenas se carga, haya señal o no.
+  const cola = useColaSeries();
+  const hoy = hoyISO();
+  const logsPorEjercicio = useMemo(() => {
+    const out: Record<number, WorkoutLog[]> = {};
+    const idPorMomento = new Map<number, number>();
+    for (const [id, logs] of Object.entries(logsDeLaBase)) {
+      out[Number(id)] = [...logs];
+      for (const l of logs) idPorMomento.set(Date.parse(l.created_at), l.id);
+    }
+    for (const p of cola) {
+      const lista = out[p.exerciseId];
+      const ms = Date.parse(p.creadoEn);
+      if (!lista || p.userId !== userId || p.dia !== dia || idPorMomento.has(ms) || fechaISO(new Date(ms)) !== hoy) continue;
+      let dropDe = p.set.dropDe ?? null;
+      if (dropDe !== null && dropDe < 0) dropDe = idPorMomento.get(-dropDe) ?? dropDe;
+      lista.push({
+        id: idLocalDe(p.creadoEn),
+        peso: p.set.peso,
+        reps: p.set.reps,
+        rir: p.set.rir,
+        lastre: p.set.lastre ?? null,
+        segundos: p.set.segundos ?? null,
+        lado: p.set.lado ?? null,
+        tipo_serie: p.set.tipo ?? "normal",
+        drop_de: dropDe,
+        created_at: p.creadoEn,
+        pendiente: true,
+      });
+      lista.sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at));
+    }
+    return out;
+  }, [logsDeLaBase, cola, userId, dia, hoy]);
+
+  // Lo que la pantalla ya recibió de la base sale de la cola.
+  useEffect(() => {
+    const enLaBase = new Set(Object.values(logsDeLaBase).flat().map((l) => Date.parse(l.created_at)));
+    const llegadas = cola.filter((p) => p.userId === userId && enLaBase.has(Date.parse(p.creadoEn))).map((p) => p.creadoEn);
+    if (llegadas.length) quitarDeLaCola(llegadas);
+  }, [logsDeLaBase, cola, userId]);
 
   const activo = exercises.find((e) => e.id === activoId);
   // El lado a registrar sale de lo ya registrado hoy, no de un estado propio
@@ -285,6 +337,7 @@ export function EntrenamientoDiaCliente({
         exercise={ex}
         dia={dia}
         logsDeHoy={logsPorEjercicio[ex.id] ?? []}
+        userId={userId}
         activo={esActivo}
         camara={camara}
         avanzado={avanzado}
